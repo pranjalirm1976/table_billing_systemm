@@ -53,9 +53,14 @@ export async function createRestaurant(
       })
       .returning('id')
       .executeTakeFirstOrThrow();
-    await tx
+    const branch = await tx
       .insertInto('branches')
       .values({ restaurant_id: id, tax_registration_id: registration.id, name: draft.branch_name })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await tx
+      .insertInto('kitchen_stations')
+      .values({ restaurant_id: id, branch_id: branch.id, name: 'Kitchen', is_default: true })
       .execute();
     const staff = await tx
       .insertInto('staff_members')
@@ -104,6 +109,14 @@ export async function loadSubscription(tx: Tx): Promise<Me['subscription']> {
       Object.entries(row.entitlements).map(([key, value]) => [key, off && typeof value === 'boolean' ? false : value]),
     ),
   };
+}
+
+/** An ended plan stops editing, never the service of the day. */
+export async function requireActivePlan(tx: Tx) {
+  const { status } = await loadSubscription(tx);
+  if (status === 'restricted' || status === 'cancelled') {
+    throw new AppError(403, 'PLAN_ENDED', 'Your plan has ended. Renew it to change the menu.');
+  }
 }
 
 const BRANCH_COLUMNS = [

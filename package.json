@@ -10,7 +10,7 @@
     "packages/*"
   ],
   "scripts": {
-    "infra:up": "supabase start -x realtime,storage-api,imgproxy,postgrest,postgres-meta,studio,edge-runtime,logflare,vector",
+    "infra:up": "supabase start -x realtime,imgproxy,postgrest,postgres-meta,studio,edge-runtime,logflare,vector && supabase seed buckets --local --yes",
     "infra:down": "supabase stop",
     "db:migrate": "node --env-file=.env database/migrate.ts",
     "db:reset": "node --env-file=.env database/reset.ts",
@@ -32,6 +32,7 @@
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
+    "@types/papaparse": "^5.5.2",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

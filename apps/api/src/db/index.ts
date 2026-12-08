@@ -2,6 +2,9 @@ import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
 import pg from 'pg';
 import type { DB } from './types.ts';
 
+// A date without a time stays text. As a Date it would move by a day between time zones.
+pg.types.setTypeParser(pg.types.builtins.DATE, (value) => value);
+
 export type Tx = Transaction<DB>;
 export type Database = Kysely<DB>;
 

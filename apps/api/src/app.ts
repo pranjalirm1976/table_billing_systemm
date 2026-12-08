@@ -1,5 +1,6 @@
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
+import etag from '@fastify/etag';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyError } from 'fastify';
 import { sql } from 'kysely';
@@ -8,8 +9,12 @@ import type { Deps } from './http/context.ts';
 import { AppError } from './http/errors.ts';
 import { auditRoutes } from './modules/audit/index.ts';
 import { eventRoutes } from './modules/events/index.ts';
+import { floorRoutes } from './modules/floor/index.ts';
 import { identityRoutes } from './modules/identity/index.ts';
+import { kitchenRoutes } from './modules/kitchen/index.ts';
+import { menuRoutes } from './modules/menu/index.ts';
 import { platformRoutes } from './modules/platform/index.ts';
+import { taxRoutes } from './modules/tax/index.ts';
 import { tenancyRoutes } from './modules/tenancy/index.ts';
 
 type RouteInfo = { method: string; url: string; access: string };
@@ -35,6 +40,7 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
   });
 
   await app.register(cookie);
+  await app.register(etag); // an unchanged menu is answered with 304 and no body
   await app.register(cors, {
     origin: config.WEB_ORIGINS,
     credentials: true,
@@ -77,6 +83,10 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
     async (v1) => {
       identityRoutes(v1, deps);
       tenancyRoutes(v1, deps);
+      taxRoutes(v1, deps);
+      kitchenRoutes(v1, deps);
+      menuRoutes(v1, deps);
+      floorRoutes(v1, deps);
       auditRoutes(v1, deps);
       eventRoutes(v1, deps);
       platformRoutes(v1, deps);
@@ -97,6 +107,14 @@ function toAnswer(error: FastifyError | AppError | ZodError): Answer {
       code: 'INVALID_INPUT',
       message: fields[0]?.message ?? 'Check the form.',
       details: { fields },
+    };
+  }
+  // Keys include the restaurant, so this is an id that is wrong, old or someone else's.
+  if (error.code === '23503') {
+    return {
+      status: 404,
+      code: 'NOT_FOUND',
+      message: 'Something you chose does not exist any more. Load the page again.',
     };
   }
   if (error.statusCode && error.statusCode < 500) {

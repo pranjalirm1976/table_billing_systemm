@@ -1,11 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import type { Me, Role } from '@pos/contracts';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { buildApp } from '../src/app.ts';
-import type { Config } from '../src/config.ts';
+import { type Config, loadConfig } from '../src/config.ts';
 import { connect } from '../src/db/index.ts';
 import { AppError } from '../src/http/errors.ts';
 import type { AuthProvider } from '../src/modules/identity/index.ts';
+import { s3Images } from '../src/modules/menu/index.ts';
 import { testUrl } from './global-setup.ts';
 
 export const ORIGIN = 'http://pos.test';
@@ -55,7 +58,10 @@ export function fakeAuth(): AuthProvider & { factors: Set<string> } {
 export const ownerSql = () => new pg.Pool({ connectionString: testUrl(), max: 3 });
 
 export async function startApp() {
+  // The image storage is the real local one; its values are in .env.example.
+  const local = loadConfig(parseEnv(readFileSync('.env.example', 'utf8')) as NodeJS.ProcessEnv);
   const config: Config = {
+    ...local,
     NODE_ENV: 'test',
     PORT: 0,
     WEB_ORIGINS: [ORIGIN],
@@ -72,6 +78,7 @@ export async function startApp() {
     db: connect(config.DATABASE_URL, 10),
     platformDb: connect(config.PLATFORM_DATABASE_URL, 2),
     auth: fakeAuth(),
+    images: s3Images(config),
   };
   const routes: { method: string; url: string; access: string }[] = [];
   const app = await buildApp(deps, (route) => routes.push(route));
@@ -126,6 +133,29 @@ export class Client {
   put = (path: string, body: object) => this.send('PUT', path, body);
   delete = (path: string) => this.send('DELETE', path);
 }
+
+/** A dish with the least a form sends. */
+export const dish = (category_id: string, name: string, more: object = {}) => ({
+  category_id,
+  name,
+  name_hi: null,
+  description: null,
+  food_type: 'veg',
+  short_code: null,
+  tax_group_id: null,
+  image_path: null,
+  variants: [{ name: 'Regular', price_paise: 28000 }],
+  modifier_group_ids: [],
+  ...more,
+});
+export const category = (name: string, more: object = {}) => ({
+  name,
+  name_hi: null,
+  tax_group_id: null,
+  serve_from: null,
+  serve_until: null,
+  ...more,
+});
 
 export async function ok<T extends { status: number; body: unknown }>(promise: Promise<T>): Promise<T['body']> {
   const response = await promise;
