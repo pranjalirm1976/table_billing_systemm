@@ -1,0 +1,417 @@
+# 4. API, Authentication and Security (Deliverables 6 and 7)
+
+## 4.1 Conventions
+
+- Base URL `https://api.<your-domain>/v1`. JSON only. Times are UTC ISO 8601. Money is an integer in paise.
+- The restaurant is never in the URL. It comes from the session.
+- Every request that changes data needs an `Idempotency-Key` header (a UUID). Repeating the key returns the first answer; reusing it with a different body returns `422`. Order submission uses `client_request_id` for this.
+- Lists use a cursor: `?limit=50&after=<cursor>`.
+- Request and response shapes are Zod schemas in a shared package, so the web apps and the API cannot drift apart. The OpenAPI document is generated from them.
+
+Errors always look like this, and the interface acts on `code`, never on the message:
+
+```json
+{
+  "error": {
+    "code": "ITEM_UNAVAILABLE",
+    "message": "Veg Biryani just sold out.",
+    "details": { "menu_item_ids": ["0193f0a1-..."] },
+    "request_id": "req_8fk2"
+  }
+}
+```
+
+| Status | Meaning | Client reaction |
+|---|---|---|
+| 400 | Malformed | Bug: report it |
+| 401 / 403 | Not signed in / not allowed | Login, or offer a manager PIN |
+| 404 | Missing, or another restaurant's | Same answer for both, so nothing leaks |
+| 409 | The world changed (`PRICE_CHANGED`, `SESSION_CLOSED`, `BILL_OVERPAID`) | Refresh and ask |
+| 422 | Valid but refused by a rule | Show the message |
+| 429 | Too many requests | Wait for `Retry-After` |
+| 5xx or no answer | Unknown outcome | **Retry with the same key** |
+
+## 4.2 Endpoints
+
+### Login and devices
+
+| Method | Path | Access |
+|---|---|---|
+| POST | `/auth/signup` | Public; sends 6 digits by email |
+| POST | `/auth/signup/verify` | Public; checks the digits, then creates restaurant, branch, roles and trial. Invited people join their restaurant instead |
+| POST | `/auth/restaurants` | Public, with password; for an account that has no restaurant yet |
+| POST | `/auth/login` | Public; email and password, then a second factor if enabled |
+| POST | `/auth/password-reset` · `/auth/password-reset/confirm` | Public; 6 digits by email. Signs out all other sessions |
+| POST | `/auth/mfa/enrol` · `/auth/mfa/confirm` · `/auth/mfa/disable` | Public, with password; authenticator app |
+| POST | `/auth/logout` | Any session |
+| GET | `/auth/me` | Any session; user, role, permissions, plan features |
+| POST | `/devices/enrolment-codes` | `settings.manage`; 8 characters, valid 10 minutes |
+| POST | `/devices/enrol` | Public, with the code |
+| GET | `/devices` · DELETE `/devices/{id}` | `settings.manage` |
+| GET | `/device` | Enrolled device; names for the PIN screen |
+| POST | `/device/pin-login` | Enrolled device |
+| POST | `/approvals` | Phase 4. Any staff session; a manager's PIN returns a single-use approval |
+
+### Restaurant setup
+
+| Method | Path | Permission |
+|---|---|---|
+| GET, PATCH | `/restaurant` | `settings.manage` to change |
+| GET, POST, PATCH | `/branches`, `/branches/{id}` | `settings.manage` |
+| PUT | `/branches/{id}/qr-ordering` | `tables.manage`; on, off or pause |
+| GET, POST, PATCH | `/tax-registrations`, `/tax-groups` | `settings.manage` |
+| POST | `/tax-groups/{id}/rates` | `settings.manage`; a new dated rate |
+| GET, POST, PATCH | `/staff`, `/staff/{id}` | `staff.manage` |
+| PUT | `/staff/{id}/pin` | Own PIN, or `staff.manage` |
+| GET, PUT | `/roles/{id}/permissions` | `staff.manage` |
+| GET | `/audit-logs` | `reports.view` |
+
+### Menu
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/menu?branch_id=` | Any staff; whole menu in one answer, with an `ETag` |
+| POST, PATCH, DELETE | `/menu/categories[/{id}]`, `/menu/items[/{id}]`, `/menu/modifier-groups[/{id}]` | `menu.manage` |
+| PUT | `/menu/sort-order` | `menu.manage` |
+| POST | `/menu/items/{id}/image-upload` | `menu.manage`; returns a one-time upload address |
+| POST | `/menu/import` | `menu.manage`; checks first, then applies |
+| PUT | `/branches/{id}/menu-items/{itemId}/availability` | `menu.availability` |
+
+### Tables and QR
+
+| Method | Path | Permission |
+|---|---|---|
+| GET | `/branches/{id}/floor` | Any staff; all tables, status, totals, duration and `as_of_seq` |
+| POST, PATCH, DELETE | `/tables[/{id}]`, `/areas[/{id}]` | `tables.manage` |
+| PUT | `/tables/{id}/manual-status` | `tables.operate` |
+| POST | `/tables/{id}/sessions` | `tables.operate`; seat a party |
+| GET | `/sessions/{id}` | Any staff; orders, running bill, guests, requests |
+| POST | `/sessions/{id}/transfer` | `tables.operate` |
+| POST | `/sessions/{id}/merge` | `tables.operate` |
+| POST | `/sessions/{id}/close` | `tables.operate`; refused while money is due, unless a manager marks it unpaid with a reason |
+| POST | `/tables/{id}/qr-code/rotate` | `tables.manage` |
+| GET | `/branches/{id}/qr-codes.pdf` | `tables.manage`; printable sheet |
+| POST | `/service-requests/{id}/resolve` | `tables.operate` |
+
+### Orders and kitchen
+
+| Method | Path | Permission |
+|---|---|---|
+| POST | `/orders` | `orders.create` |
+| GET | `/orders?status=&date=&table=` | Any staff |
+| GET | `/orders/{id}` | Any staff |
+| POST | `/orders/{id}/approve` · `/orders/{id}/reject` | `orders.approve` |
+| POST | `/orders/{id}/cancel` | `orders.cancel_new` or `orders.cancel_any` |
+| POST | `/order-items/{id}/cancel` | Same; quantity and reason |
+| GET | `/kitchen/tickets?station_id=` | `kitchen.update` |
+| POST | `/kitchen/tickets/{id}/advance` | `kitchen.update` (up to ready), `orders.serve` (served) |
+| POST | `/kitchen/tickets/{id}/undo` | `kitchen.update`; within 60 seconds |
+| GET, POST, PATCH | `/kitchen/stations[/{id}]` | `settings.manage` |
+
+More food for a table is a **new order**, never an edit. The kitchen then gets a new ticket instead of a silent change to one it is already cooking.
+
+### Billing and payments
+
+| Method | Path | Permission |
+|---|---|---|
+| POST | `/sessions/{id}/bill-preview` | `bills.create`; exact totals, nothing saved |
+| POST | `/sessions/{id}/bills` | `bills.create`; issues one or several (split by item) |
+| GET | `/bills?date=&number=` · `/bills/{id}` | `bills.create` |
+| POST | `/bills/{id}/void` | `bills.void`; optional `reissue` |
+| POST | `/bills/{id}/print` | `bills.create` |
+| GET | `/bills/{id}/pdf` | `bills.create` |
+| POST | `/bills/{id}/share` | `bills.create`; returns the receipt link and WhatsApp text |
+| POST | `/bills/{id}/payments` | `payments.record` |
+| POST | `/bills/{id}/payment-qr` | `payments.record`; gateway QR for the exact amount |
+| POST | `/payments/{id}/check` | `payments.record`; asks the gateway now |
+| POST | `/bills/{id}/credit-notes` | `payments.refund` |
+| POST | `/payments/{id}/refunds` | `payments.refund` |
+| POST | `/shifts` · `/shifts/{id}/movements` · `/shifts/{id}/close` | `shifts.operate` |
+| GET | `/r/{public_token}` | Public receipt page, unguessable link |
+| POST | `/webhooks/payments/{path_token}` | Gateway, signature required |
+
+### Guest (QR)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/public/qr/{token}/join` | Identifies restaurant and table, sets the guest cookie |
+| GET | `/public/menu` | Cached at the edge for 30 seconds |
+| GET | `/public/session` | This visit's orders, statuses and running total |
+| POST | `/public/orders` | Place an order |
+| POST | `/public/service-requests` | Call waiter, request bill |
+| POST | `/public/feedback` | After the bill is settled |
+| GET | `/public/events` | Live updates for this visit only |
+
+### Live updates, reports, platform
+
+| Method | Path | Access |
+|---|---|---|
+| GET | `/branches/{id}/events` | Staff; event stream |
+| GET | `/branches/{id}/changes?after={seq}` | Staff; catch-up after a break |
+| POST | `/device/heartbeat` | Enrolled device, every 20 seconds |
+| GET | `/print-agent/jobs` · POST `/print-agent/jobs/{id}/result` | Print agent |
+| GET | `/dashboard` | `dashboard.view` |
+| GET | `/reports/{sales,items,hours,tables,staff,payments,discounts,sources,gst,leakage}` | `reports.view`; `?from=&to=&format=csv` |
+| * | `/platform/{restaurants,plans,subscriptions,payments,tickets,analytics}` | Platform admin, separate login with mandatory second factor |
+| POST | `/platform/access-requests` | Needs the owner's grant, 24 hours at most |
+
+## 4.3 Examples
+
+### Guest places an order
+
+```http
+POST /v1/public/orders
+Cookie: guest=...
+```
+```json
+{
+  "id": "0193f0c2-7a10-7c3e-9d55-1f0e8a2b4c61",
+  "client_request_id": "0193f0c2-7a0f-7b12-8e21-6d1c9f3a5b70",
+  "items": [
+    {
+      "id": "0193f0c2-7a11-7d90-a3f4-2b6c8d0e1f52",
+      "variant_id": "0193e001-...",
+      "quantity": 1,
+      "modifier_option_ids": ["0193e002-..."],
+      "instructions": "Less spicy"
+    }
+  ],
+  "expected_items_total_paise": 28000,
+  "confirm_repeat": false
+}
+```
+`201 Created`, or `200 OK` with the same body if this was a retry:
+```json
+{
+  "order": {
+    "id": "0193f0c2-7a10-7c3e-9d55-1f0e8a2b4c61",
+    "order_no": 47,
+    "status": "pending_approval",
+    "items_total_paise": 28000
+  },
+  "table": { "label": "3" }
+}
+```
+
+The client never sends a price that is used. `expected_items_total_paise` only detects that the menu changed while the guest was choosing.
+
+| Error | When |
+|---|---|
+| 409 `PRICE_CHANGED` | New total is in `details`; the guest confirms |
+| 409 `ITEM_UNAVAILABLE` | Names the dishes; the rest of the cart stays |
+| 409 `POSSIBLE_REPEAT` | Same cart from this phone within 60 seconds; resend with `confirm_repeat: true` |
+| 409 `SESSION_CLOSED` | The visit ended; scan again |
+| 409 `BILL_IN_PROGRESS` | Bill printed; ask staff |
+| 503 `QR_ORDERING_PAUSED` | Turned off, or the restaurant's devices are offline |
+
+### Issue a bill with a discount
+
+```http
+POST /v1/sessions/0193f0b0-.../bills
+Idempotency-Key: 0193f0d1-...
+```
+```json
+{
+  "mode": "single",
+  "discount": { "kind": "percent", "value": 1000, "reason": "Regular guest" },
+  "approval_token": "apr_...",
+  "expected_total_paise": 86900
+}
+```
+`201 Created`
+```json
+{
+  "bills": [{
+    "id": "0193f0d1-...",
+    "doc_type": "tax_invoice",
+    "doc_number": "A1/2627/000042",
+    "items_paise": 92000,
+    "discount_paise": 9200,
+    "taxable_paise": 82800,
+    "taxes": [
+      { "component": "cgst", "rate_bps": 250, "amount_paise": 2070 },
+      { "component": "sgst", "rate_bps": 250, "amount_paise": 2070 }
+    ],
+    "round_off_paise": -40,
+    "total_paise": 86900,
+    "due_paise": 86900
+  }]
+}
+```
+The cashier's own limit is 5%. Without `approval_token` this returns `403 APPROVAL_REQUIRED` and the screen asks for a manager's PIN.
+
+### Part cash, part UPI
+
+```json
+POST /v1/bills/0193f0d1-.../payments
+{ "id": "0193f0d5-...", "method": "cash", "amount_paise": 50000, "cash_tendered_paise": 50000 }
+
+201 { "payment": { "status": "succeeded", "verification": "staff" }, "bill": { "due_paise": 36900 } }
+
+POST /v1/bills/0193f0d1-.../payment-qr
+{ "id": "0193f0d6-...", "amount_paise": 36900 }
+
+201 { "payment": { "status": "pending" }, "qr_image_url": "https://...", "expires_at": "..." }
+```
+The second payment becomes `succeeded` only when the gateway confirms it.
+
+## 4.4 Authentication
+
+There are four kinds of visitor, each with its own door.
+
+| Who | How they prove it | Session length |
+|---|---|---|
+| Owner, manager | Email and password through Supabase Auth, optional second factor | 30 days idle; asked again for refunds and settings |
+| Floor staff | Enrolled device, their name, then a 4–6 digit PIN | Until the shift ends; screen locks after 2 idle minutes |
+| Guest | Scanned QR | 6 hours or until the visit closes |
+| Platform admin | Separate site, password and mandatory second factor | 8 hours |
+
+```mermaid
+sequenceDiagram
+    participant O as Owner
+    participant D as Waiter phone
+    participant A as API
+    O->>A: Create enrolment code
+    A-->>O: K7QM-2XPA, 10 minutes
+    D->>A: Enrol with the code
+    A-->>D: Device secret in an HttpOnly cookie
+    Note over D: Once per device
+    D->>A: Name and PIN
+    A->>A: Check device, lockout and PIN hash
+    A-->>D: Staff session tied to this device
+```
+
+- **Why PINs are acceptable.** A 4-digit PIN alone is weak. Here it works only on a phone the owner enrolled, locks after 5 wrong tries, and can be revoked with the device.
+- **Why our own sessions after a Supabase login.** The API checks the password with Supabase, then issues one session type for everybody. Revoking staff takes effect on the next request; a signed token would stay valid until it expires.
+- Session tokens are random, stored only as hashes, and sent in `HttpOnly`, `Secure`, `SameSite=Lax` cookies. The API also checks the `Origin` header, which blocks cross-site requests.
+
+## 4.5 Authorisation
+
+Four questions, in this order, on every request:
+
+1. **Who?** Session to staff member, restaurant and device.
+2. **Plan?** Does the subscription include this feature?
+3. **Role?** Does the role have this permission, at this branch?
+4. **Rule?** Is this amount or state allowed? (Discount limit, item already cooking.)
+
+Each route declares its permission, and a route without one fails the build.
+
+| | Owner | Manager | Cashier | Waiter | Kitchen |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Create orders, operate tables | ● | ● | ● | ● | |
+| Accept or reject QR orders | ● | ● | ● | ● | |
+| Cancel before cooking starts | ● | ● | ● | ● | |
+| Cancel after cooking starts | ● | ● | PIN | PIN | |
+| Update kitchen status | ● | ● | | | ● |
+| Mark served | ● | ● | ● | ● | |
+| Mark sold out | ● | ● | ● | | ● |
+| Issue bills, take payments | ● | ● | ● | | |
+| Discount limit | 100% | 20% | 5% | 0 | |
+| Void a bill, refund | ● | ● | PIN | | |
+| Edit menu and tables | ● | ● | | | |
+| Reports, staff | ● | ● | | | |
+| Tax, payment, device settings | ● | | | | |
+| Subscription | ● | | | | |
+
+**PIN** means it works once a manager or owner enters theirs. The approval is single-use, lasts 2 minutes, is tied to that one action and amount, and stores both names.
+
+One extra rule: a manager cannot give anyone a role with more rights than their own.
+
+## 4.6 Threats and answers
+
+| Threat | Answer |
+|---|---|
+| Restaurant A reads B's data | Four layers, [03 §3.5](03-database.md) |
+| Orders from a photographed QR | Approval of the first order, value cap, limits, code rotation |
+| Guessing QR codes | 128 random bits; per-address limits on failed scans |
+| Price changed in the browser | The server prices everything |
+| Cashier discounts and keeps the difference | Limits, manager PIN, reason, leakage report |
+| Cashier prints a bill, takes cash, voids it | Paid bills cannot be voided; voids after printing are reported by name |
+| Cook or waiter gives food away | Cancelled dishes recorded with their cooking stage |
+| Fake "payment successful" screenshot | Gateway confirmation, or staff check their own bank app or soundbox |
+| Forged webhook | Signature checked on the raw body, unguessable path, then the payment is fetched from the gateway and compared |
+| The same webhook twice | Unique event ID and unique payment ID |
+| Script in a dish name or note | React escapes output; strict content policy; printers get control characters stripped |
+| Malicious image upload | Type and size checked, re-encoded by the worker, served from a separate domain |
+| Stolen waiter phone | Revoke the device in settings |
+| Leaked database backup | Gateway secrets encrypted with a key held outside the database |
+| Your support staff browsing | No grants by default; owner permits it for up to 24 hours; audited |
+
+**Rate limits** (starting values): QR join 30 per minute per address, because one restaurant's Wi-Fi shares an address. Guest orders 5 per 10 minutes per phone and 20 per 10 minutes per table. PIN 5 tries then 5 minutes locked. Login 10 per hour per account.
+
+## 4.7 Payments
+
+**Two ways to take UPI, and restaurants choose:**
+
+| | Direct UPI QR | Gateway QR |
+|---|---|---|
+| Money goes to | The restaurant's bank at once | Gateway, then settled |
+| Who confirms | Staff, seeing it on their phone or soundbox | The gateway, automatically |
+| Cost | UPI rules only | [Around 2% plus GST](https://www.xpay.sh/saas-pricing/razorpay/) at list price |
+| Stored as | `verification = staff` | `verification = gateway` |
+
+Most small restaurants will refuse a 2% fee on UPI, so the direct QR with the amount already filled in is the default. Reports separate the two, because staff-confirmed money deserves a check against the bank statement.
+
+UPI rules also changed recently. [Press reports](https://www.ciol.com/news/upi-mdr-starts-october-15-what-the-04-fee-changes-12621613) describe a 0.4% merchant fee on some payments above ₹2,000 from 15 October 2026, which merchants may not pass on to the guest. Keep every fee configurable, and confirm with NPCI or the restaurant's bank.
+
+**Gateway flow:**
+
+```mermaid
+sequenceDiagram
+    participant C as Cashier
+    participant A as API
+    participant G as Gateway
+    participant W as Worker
+    C->>A: QR for ₹369
+    A->>A: Save payment as initiated
+    A->>G: Create single-use QR, fixed amount
+    G-->>A: QR id
+    A->>A: Mark pending, save the id
+    A-->>C: Show the QR
+    Note over G: Guest pays
+    G->>A: Signed webhook
+    A->>A: Check signature, store raw event
+    A-->>G: 200 at once
+    W->>G: Fetch the payment
+    W->>A: Amount and id match, mark succeeded
+    A-->>C: Live update, bill paid
+```
+
+| Problem | Handling |
+|---|---|
+| Webhook never arrives | Worker asks the gateway after 30 seconds and then at growing intervals until the QR expires; the cashier has a "Check now" button |
+| Guest pays after cash was taken | Stored with `is_excess`, shown as "refund needed" |
+| Crash between saving and the gateway call | The payment stays `initiated`; the worker looks it up by our reference, or expires it |
+| Amount differs | Not matched; flagged for a person |
+
+A gateway detail to verify while building: Razorpay's own pages disagree on how long a single-use QR may live (2 hours on one, 45 days on another). Use 10 minutes and close it explicitly.
+
+## 4.8 Reliability and compliance
+
+| Topic | Plan |
+|---|---|
+| Backups | Supabase daily backups kept 7 days. Point-in-time recovery before the first paying customer. A weekly encrypted copy with a different company |
+| Restore test | Every month into a fresh project, timed. An untested backup is a hope |
+| Secrets | Host's secret store; separate for test and live; gateway keys encrypted per restaurant; scanning in CI |
+| Database access | The app connects as `app_api`; migrations use another login, from CI only |
+| Audit | Login failures, role changes, cancellations, discounts, voids, refunds, reprints, settings, support access |
+| Personal data | A phone number is optional and asked for only to send a receipt; marketing consent is separate; deletion blanks the customer and keeps the invoice |
+| Data protection law | [Commentary on the DPDP Rules](https://www.barandbench.com/view-point/meity-notifies-final-digital-personal-data-protection-rules-2025) puts the main duties at 13 May 2027, including detailed breach reports within 72 hours. The restaurant decides how its guests' data is used and you process it, so your contract must say so. Get a lawyer's review before the paid launch |
+| Retention | Bills as long as tax law requires (the CA confirms the period); guest sessions 30 days; events 48 hours |
+
+## 4.9 GST design
+
+| Setting | Regular | Composition | Unregistered |
+|---|---|---|---|
+| Document | Tax invoice | Bill of supply | Receipt |
+| Tax shown | Yes, by component | None, with the required declaration | None |
+| Credit note | Yes | Yes | Simple correction |
+
+- **Rates are data.** Most standalone restaurants [currently charge 5% without input credit](https://razorpay.com/learn/gst-on-food-and-restaurants/), and 18% applies at certain hotel premises. Onboarding suggests a template, and the owner confirms it.
+- **Numbers** follow [CGST Rule 46](https://taxinformation.cbic.gov.in/content/html/tax_repository/gst/rules/cgst_rules/active/chapter6/rule46_v1.00.html): consecutive, at most 16 characters, unique in the financial year, several series allowed.
+- **Calculation order:** line amounts → discount shared across lines in proportion → taxable value per tax group → each component rounded to a paisa → total rounded to a rupee with the difference shown.
+- **Worked example:** dishes ₹920.00, less 10% is ₹828.00. CGST 2.5% is ₹20.70 and SGST 2.5% is ₹20.70, making ₹869.40. Rounded off by −₹0.40, the guest pays **₹869**.
+- **One function** does this, in a shared package with no database access. The screen preview and the final bill use the same code.
+- **Equal split** stays one invoice with several payments. **Split by item** makes several invoices. This avoids a quarter of a Paneer Tikka on a tax document.
+
+**Have a chartered accountant approve** the three document layouts, the rounding, discounts on tax-inclusive prices, alcohol, and the credit-note process before Phase 6 is called complete.

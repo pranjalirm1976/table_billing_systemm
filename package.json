@@ -1,0 +1,47 @@
+{
+  "name": "restaurant-pos",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "infra:up": "supabase start -x realtime,storage-api,imgproxy,postgrest,postgres-meta,studio,edge-runtime,logflare,vector",
+    "infra:down": "supabase stop",
+    "db:migrate": "node --env-file=.env database/migrate.ts",
+    "db:reset": "node --env-file=.env database/reset.ts",
+    "db:types": "kysely-codegen --dialect postgres --env-file .env --url \"env(MIGRATION_DATABASE_URL)\" --default-schema app --include-pattern \"app.*\" --date-parser string --out-file apps/api/src/db/types.ts",
+    "admin:create": "node --env-file=.env database/create-platform-admin.ts",
+    "dev:api": "node --env-file=.env --watch apps/api/src/server.ts",
+    "dev:worker": "node --env-file=.env --watch apps/api/src/worker.ts",
+    "dev:pos": "npm run dev -w apps/pos",
+    "dev:admin": "npm run dev -w apps/admin",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc -p apps/api && tsc -p apps/pos && tsc -p apps/admin",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "build": "npm run build -w apps/pos && npm run build -w apps/admin"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "kysely-codegen": "^0.20.0",
+    "pg": "^8.23.1",
+    "supabase": "^3.5.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

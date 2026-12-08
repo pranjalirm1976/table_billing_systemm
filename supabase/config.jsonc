@@ -1,0 +1,60 @@
+// Local development only. We use Supabase for PostgreSQL and Auth; browsers never reach it.
+// Started by "npm run infra:up", which also leaves out the services we do not use.
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "restaurant-pos",
+  "api": { "enabled": false, "port": 54321 },
+  "db": {
+    "port": 54322,
+    "shadow_port": 54320,
+    "major_version": 17,
+    // Transaction mode, as in production: proves the tenant setting does not leak.
+    "pooler": {
+      "enabled": true,
+      "port": 54329,
+      "pool_mode": "transaction",
+      "default_pool_size": 20,
+      "max_client_conn": 100
+    },
+    // Migrations live in database/migrations and run through "npm run db:migrate".
+    "migrations": { "enabled": false },
+    "seed": { "enabled": false }
+  },
+  "realtime": { "enabled": false },
+  "studio": { "enabled": false },
+  "storage": { "enabled": false },
+  "edge_runtime": { "enabled": false },
+  "analytics": { "enabled": false },
+  // Emails sent by Auth are caught here: http://127.0.0.1:54324
+  "local_smtp": { "enabled": true, "port": 54324 },
+  "auth": {
+    "enabled": true,
+    "site_url": "http://localhost:5173",
+    "enable_signup": true,
+    "enable_anonymous_sign_ins": false,
+    "minimum_password_length": 10,
+    "rate_limit": { "email_sent": 1000, "sign_in_sign_ups": 1000, "token_verifications": 1000 },
+    "email": {
+      "enabled": true,
+      "enable_confirmations": true,
+      "max_frequency": "1s",
+      "otp_length": 6,
+      "otp_expiry": 900,
+      // Codes, not links: nothing in an email depends on the final domain name.
+      "template": {
+        "confirmation": {
+          "subject": "Your sign-up code",
+          "content_path": "./supabase/templates/confirmation.html"
+        },
+        "recovery": {
+          "subject": "Your password reset code",
+          "content_path": "./supabase/templates/recovery.html"
+        }
+      }
+    },
+    "mfa": {
+      "max_enrolled_factors": 5,
+      "totp": { "enroll_enabled": true, "verify_enabled": true }
+    }
+  }
+}

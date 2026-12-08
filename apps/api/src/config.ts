@@ -1,0 +1,35 @@
+import { z } from 'zod';
+
+const list = z
+  .string()
+  .transform((v) =>
+    v
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  )
+  .pipe(z.array(z.url()).min(1));
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']),
+  PORT: z.coerce.number().int().default(4000),
+  WEB_ORIGINS: list,
+  TRUSTED_PROXIES: z.coerce.number().int().min(0).default(0),
+  DATABASE_URL: z.string().min(1),
+  PLATFORM_DATABASE_URL: z.string().min(1),
+  LISTEN_DATABASE_URL: z.string().min(1),
+  SUPABASE_URL: z.url(),
+  SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
+  PIN_PEPPER: z.string().min(32),
+});
+export type Config = z.infer<typeof schema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const result = schema.safeParse(env);
+  if (!result.success) {
+    // Names only: a bad value may itself be a secret.
+    const names = [...new Set(result.error.issues.map((i) => i.path.join('.')))].join(', ');
+    throw new Error(`Missing or invalid environment variables: ${names}`);
+  }
+  return result.data;
+}

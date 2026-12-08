@@ -1,0 +1,41 @@
+@import "tailwindcss";
+@import "@fontsource-variable/anek-latin";
+@import "@fontsource-variable/anek-devanagari";
+@source "./";
+
+/* Amber means someone is waiting and red means late or lost. Nothing else may use them. */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-surface: #f6f8f7;
+  --color-line: #d5ddd9;
+  --color-ink: #15211c;
+  --color-quiet: #566660;
+  --color-brand: #0b5d46;
+  --color-brand-dark: #084936;
+  --color-brand-soft: #e3f0eb;
+  --color-wait: #8a5300;
+  --color-wait-soft: #fdf1dc;
+  --color-late: #b3261e;
+  --color-late-soft: #fcebea;
+  --font-sans: "Anek Latin Variable", "Anek Devanagari Variable", system-ui, sans-serif;
+  --radius-*: initial;
+  --radius-base: 6px;
+}
+
+@layer base {
+  body {
+    @apply bg-surface text-ink font-sans text-base antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  dialog::backdrop {
+    background: rgb(21 33 28 / 0.45);
+  }
+}

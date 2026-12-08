@@ -1,0 +1,263 @@
+# 7. Delivery: Folders, Roadmap, Testing, Deployment (Deliverables 13 to 15)
+
+## 7.1 Project folders
+
+```text
+/
+├─ apps/
+│  ├─ api/                     one codebase, two start commands: server and worker
+│  │  └─ src/
+│  │     ├─ modules/
+│  │     │  ├─ orders/
+│  │     │  │  ├─ index.ts      the only file other modules may import
+│  │     │  │  ├─ routes.ts     HTTP, validation, permission
+│  │     │  │  ├─ service.ts    rules and transactions
+│  │     │  │  ├─ queries.ts    SQL
+│  │     │  │  └─ orders.test.ts
+│  │     │  └─ identity/ tenancy/ events/ audit/ menu/ tax/ floor/ qr/
+│  │     │     kitchen/ billing/ payments/ printing/ reports/ platform/
+│  │     ├─ db/                withTenant(), the only way to open a transaction
+│  │     ├─ server.ts
+│  │     └─ worker.ts
+│  ├─ pos/                     restaurant app (installable)
+│  ├─ qr/                      guest menu (small bundle, few dependencies)
+│  ├─ admin/                   Super Admin
+│  └─ print-agent/             Windows service, from Phase 5
+├─ packages/
+│  ├─ contracts/               Zod schemas shared by API and apps
+│  ├─ domain/                  pure code: money, tax, splits, status rules
+│  ├─ ui/                      shared components and design tokens
+│  └─ config/                  TypeScript and lint settings
+├─ database/
+│  ├─ migrations/              SQL from docs/architecture/sql, moved in phase by phase
+│  ├─ seeds/                   demo restaurant
+│  └─ tests/                   isolation and concurrency tests
+├─ e2e/                        Playwright: whole-evening scenarios
+├─ infra/
+└─ docs/
+```
+
+One repository (npm workspaces), because an order change touches contract, API and screens together. `packages/domain` has no database or browser code, so the same tax function runs on the server, on the screen and later offline.
+
+## 7.2 Changes to your phase plan
+
+Your order is sound. I recommend five changes:
+
+| Change | Why |
+|---|---|
+| Roles and PIN login move from Phase 7 to **Phase 1** | Every endpoint needs a permission. Adding them later means reopening all of them |
+| Audit log and event log start in **Phase 1** | History cannot be added afterwards |
+| A minimal order inbox moves into **Phase 3** | Without it QR ordering cannot be tested by a human |
+| Basic connection resilience moves into **Phase 4** | Restaurant Wi-Fi is bad on day one |
+| A pilot restaurant **watches from Phase 3 and runs in parallel from Phase 5** | Waiting until Phase 8 for real use means learning the biggest lessons last |
+
+Durations assume one experienced full-time developer. They are planning estimates, so re-estimate after Phase 2.
+
+```mermaid
+gantt
+    title Roadmap in weeks from start
+    dateFormat YYYY-MM-DD
+    axisFormat W%W
+    section Build
+    1 Foundation          :p1, 2027-01-04, 4w
+    2 Tables and menu     :p2, after p1, 3w
+    3 QR ordering         :p3, after p2, 3w
+    4 Orders, real time   :p4, after p3, 4w
+    5 Kitchen, printing   :p5, after p4, 3w
+    6 Billing, payments   :p6, after p5, 6w
+    7 Reports, platform   :p7, after p6, 3w
+    8 Hardening, launch   :p8, after p7, 4w
+    section Pilot
+    Observe a restaurant  :o1, after p2, 10w
+    Run beside their POS  :o2, after p5, 9w
+    Sole system           :o3, after p7, 4w
+```
+
+## 7.3 Phases
+
+### Phase 1: Foundation (4 weeks)
+
+| | |
+|---|---|
+| **Features** | Sign-up, login, restaurant and branch profile, staff, roles, device enrolment, PIN, trial, minimal Super Admin (list, suspend, change plan) |
+| **Database** | 0001–0004 |
+| **Backend** | Fastify, `withTenant()`, permission on every route, idempotency, event stream, audit, worker |
+| **Frontend** | Design tokens, app shell, login, PIN screen, staff and settings |
+| **Depends on** | Domain name; Supabase in Mumbai; hosting account |
+| **Testing** | Isolation suite over every table; PIN lockout; revoked device; **spikes**: pooled connection with tenant setting, `NOTIFY` through Supabase, streaming through Cloudflare and the load balancer, reaching the app from Jio and Airtel |
+| **Done when** | Two test restaurants cannot see each other by any endpoint, CI fails for an unprotected table, and an event reaches a second browser in under 1 second from a deployed server |
+
+**State on 9 December 2026**
+
+| Part | State |
+|---|---|
+| Two restaurants cannot see each other by any endpoint | Done, automated test |
+| CI fails for an unprotected table | The test exists and passes locally; the CI workflow has not run yet, because there is no GitHub repository |
+| Event reaches a second browser in under 1 second from a deployed server | **Open.** Works between two browsers locally; needs the hosting accounts |
+| Streaming through Cloudflare and the load balancer; Jio and Airtel | **Open**, same reason |
+| pg-boss | Moved to Phase 2, with the first real job (image processing). A timer is enough for maintenance |
+| Manager PIN for approvals | Moved to Phase 4, with the first action that needs it |
+
+### Phase 2: Tables and menu (3 weeks)
+
+| | |
+|---|---|
+| **Features** | Areas, tables, status, seat a party; categories, dishes, variants, modifiers, images, tax groups, stations, sold out, spreadsheet import |
+| **Database** | 0005, 0006 |
+| **Backend** | Menu as one cached document, image processing, import with preview |
+| **Frontend** | Floor, menu editor, sold-out list, settings for tax and tables |
+| **Depends on** | Phase 1; three real menus from restaurants |
+| **Testing** | Import of real, messy menus; two people editing; tax rate change on a future date |
+| **Done when** | A real 100-dish menu is live within 60 minutes, and a phone shows a status change live |
+
+### Phase 3: QR ordering (3 weeks)
+
+| | |
+|---|---|
+| **Features** | QR generation, printable sheets, rotation; guest menu, cart, customisation, submission, approval modes, call waiter; simple order inbox on the POS |
+| **Database** | Orders part of 0007 |
+| **Backend** | Join, the order transaction in [05 §5.4](05-workflows-realtime-offline.md), rate limits, heartbeat pause |
+| **Frontend** | Guest app; order inbox with sound |
+| **Depends on** | Phase 2 |
+| **Testing** | Table 3 scenario in parallel; retries with the network cut at each step; scans on cheap Android phones and old iPhones; load test of 200 guests |
+| **Done when** | Ten people at three tables order for 30 minutes on mobile data with no lost or doubled order, and the menu appears in under 2.5 s on 4G |
+
+### Phase 4: Orders and real time (4 weeks)
+
+| | |
+|---|---|
+| **Features** | Waiter ordering, order history, cancellation rules, manager PIN, transfer, merge, running bill, guest order tracking, queued orders during short drops |
+| **Database** | No new tables; cancellation flows |
+| **Backend** | Transfer and merge transactions, catch-up endpoint, snapshots |
+| **Frontend** | Table screen, waiter phone layout, connection status, outbox in IndexedDB |
+| **Depends on** | Phase 3 |
+| **Testing** | Randomised test: many clients act, drop and reconnect, then every screen must equal the database; merge while ordering |
+| **Done when** | That test passes 1,000 runs, and a waiter new to the app places a correct order within 10 minutes |
+
+### Phase 5: Kitchen and printing (3 weeks)
+
+| | |
+|---|---|
+| **Features** | Kitchen screen, stations, timers, late alerts, ready alerts, one-tap mode, print agent, kitchen tickets, cancellation tickets |
+| **Database** | Tickets, printers and print jobs from 0007 |
+| **Backend** | Routing, status changes, print queue and agent protocol |
+| **Frontend** | Kitchen display, printer setup and test print |
+| **Depends on** | Phase 4; buy two common thermal printers (58 mm and 80 mm) |
+| **Testing** | Printer unplugged, out of paper, agent restarted mid-job; 8 hours of continuous display |
+| **Done when** | 100 orders print exactly once on the right printer, and the pilot kitchen uses it for one evening beside its old system |
+
+A known limit: if power fails between printing and confirming, a job may print twice. It is then marked DUPLICATE, because a repeated ticket is better than a missing one.
+
+### Phase 6: Billing, GST, payments (6 weeks)
+
+| | |
+|---|---|
+| **Features** | Preview, discounts, both splits, issue, void and re-issue, credit notes, printing, PDF, receipt link, WhatsApp share, cash, card, UPI both ways, mixed payment, refunds, cash shifts |
+| **Database** | 0008 |
+| **Backend** | Tax engine, numbering, gateway adapter, webhooks, reconciliation job |
+| **Frontend** | Bill and payment screens, find and reprint, shift open and close |
+| **Depends on** | Phase 5; **a chartered accountant**; a gateway test account (apply during Phase 4, approval takes time) |
+| **Testing** | At least 200 bills calculated by hand or spreadsheet; random bills checked for "parts equal the total"; two tills racing; webhook late, repeated, missing, forged, wrong amount |
+| **Done when** | The accountant signs off the documents, a simulated day balances to the paisa, and no test can create money or hide it |
+
+WhatsApp sharing starts as a link the cashier sends from the restaurant's own WhatsApp, which costs nothing. Automatic messages come later and cost [about ₹0.115–0.145 each](https://m.aisensy.com/blog/whatsapp-pricing-update-october-2026/) plus tax.
+
+### Phase 7: Reports and platform (3 weeks)
+
+| | |
+|---|---|
+| **Features** | Dashboard, all reports, GST summary, leakage report, export, feedback; full Super Admin, plan limits, reminders, support tickets |
+| **Database** | 0009 |
+| **Backend** | Nightly summaries that can be rebuilt, plan checks, subscription jobs |
+| **Frontend** | Dashboard, reports, Super Admin |
+| **Depends on** | Phase 6, with real pilot data |
+| **Testing** | Every report equals a direct sum of bills; midnight and 31 March boundaries; expiry during service |
+| **Done when** | The pilot owner's own totals match the reports for 7 days |
+
+### Phase 8: Hardening and launch (4 weeks)
+
+| | |
+|---|---|
+| **Features** | Onboarding checklist, help pages, demo mode, data export |
+| **Database** | Index tuning from real queries |
+| **Backend** | Load fixes, alerts, runbooks |
+| **Frontend** | Speed, accessibility, Hindi review by a native speaker |
+| **Depends on** | Pilot restaurant willing to switch fully |
+| **Testing** | Load at 3 times the expected peak; outside security test; timed restore; failure drills |
+| **Done when** | One restaurant runs 14 days as its only system with no lost order and no wrong bill, two more are onboarded by someone other than you, and one pays |
+
+### Phase 9: Advanced (by demand)
+
+| Order | Feature | Reason for the position |
+|---|---|---|
+| 1 | Offline till (stage 2) | The most likely reason to refuse a cloud POS |
+| 2 | Takeaway | Small step; schema is ready |
+| 3 | Inventory and recipes, low stock, wastage | What owners will pay Premium for |
+| 4 | Multi-branch | When a pilot customer opens a second one |
+| 5 | Customer profiles, loyalty, WhatsApp | Needs months of data and the consent process |
+| 6 | Reservations, waiting list | |
+| 7 | Purchases, suppliers, expenses | Builds on inventory |
+| 8 | Delivery management | Crowded market, heavy support |
+
+Each gets its own short requirements document. The same seven headings apply: features, database, backend, frontend, dependencies, testing, completion.
+
+**One warning.** Delivery-app integration (Swiggy, Zomato) is not in your list. Competitors include it, and restaurants that earn much of their income there may ask for it first. It requires partner approval. For the launch, target restaurants that live from dine-in, and ask about this in every pilot interview.
+
+## 7.4 Testing strategy
+
+| Level | What | When |
+|---|---|---|
+| Pure logic | Money, tax, splits, status rules, including randomised cases | Every save |
+| Database | Isolation, constraints, races, on a real PostgreSQL. Never mocked: the rules under test live there | Every commit |
+| API | Each route: allowed, not allowed, wrong restaurant, repeated key | Every commit |
+| Migrations | Applied to a copy with production-like data, timed | Before merge |
+| Whole system | Playwright plays an evening: guest, waiter, kitchen and till browsers together | Before merge, short; nightly, long |
+| Bad network | The same evening with delays, drops and repeated requests | Nightly |
+| Devices | A ₹8,000 Android phone, an old iPhone, Windows till, two printers | Before release |
+| Load | k6: dinner rush at 3 times peak | Before launch, then quarterly |
+| People | A waiter and a cook who have never seen it | Each phase from 3 onwards |
+
+Always tested, whatever the schedule pressure: **tenant isolation, bill totals, payments.** Coverage percentages elsewhere matter less.
+
+## 7.5 Deployment
+
+```mermaid
+flowchart LR
+    PR["Pull request"] --> CI["Lint, types, tests,<br/>isolation check"]
+    CI --> M["Merge to main"]
+    M --> ST["Staging:<br/>own Supabase project"]
+    ST --> E["Evening scenario runs"]
+    E --> AP["You approve"]
+    AP --> MIG["Migrate production"]
+    MIG --> D["Replace API servers<br/>one at a time"]
+    D --> W["Publish web apps"]
+    W --> H["Health checks,<br/>automatic rollback"]
+```
+
+| Environment | Purpose | Data |
+|---|---|---|
+| Local | Development | Demo restaurant, PostgreSQL in Docker |
+| Staging | Rehearsal | Invented. Never copied from customers |
+| Production | Real | Mumbai |
+
+- **Database changes in two steps:** add the new, release code that uses it, remove the old in a later release. Old and new servers then run side by side, and code can be rolled back without touching data.
+- **Release window 04:00–08:00 IST**, never Friday to Sunday except for emergencies.
+- **Tills are not updated mid-shift.** The POS downloads an update and applies it at the next PIN login or when idle. The API supports the previous app version for 14 days.
+- **Feature switches per restaurant**, so a new feature goes to the pilot first.
+
+**Alerts that wake you:** API down, database unreachable, error rate above 2%, any bill or payment failing on a server error, webhook backlog older than 5 minutes, a branch losing all devices during its opening hours, backup missing. Everything else waits for morning.
+
+**Runbooks to write before launch:** restore the database, roll back a release, gateway outage, Supabase outage or block, lost till, suspected leak of data.
+
+## 7.6 Main risks
+
+| Risk | Likelihood | Effect | Response |
+|---|---|---|---|
+| Restaurants will not leave their current POS | High | No business | Start with those on paper or Excel; offer free menu setup; run in parallel |
+| Support consumes all your time | High | Development stops | Onboarding checklist, in-app self-tests for printer and network, pilot limited to 5 |
+| Wrong GST treatment | Medium | Customers penalised | Accountant sign-off; rates as data; immutable bills |
+| Tenant data leak | Low | Company-ending | Four layers and a permanent test suite |
+| Supabase blocked or down | Low | Full outage | Browsers never use it directly; off-site backups; plain PostgreSQL can move |
+| Printer and Wi-Fi variety | High | "Your software is broken" | Recommended hardware list; agent with diagnostics |
+| One developer | High | Everything stops if they are ill | Runbooks, plain technology, a second person with access |
+| Scope growth | High | Never launching | Nothing from Phase 9 before a paying customer |
