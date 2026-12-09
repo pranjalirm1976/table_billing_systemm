@@ -204,8 +204,10 @@ test('a guest scans, orders over a bad connection and is served', async ({ brows
   await waiter.getByText(/Rejected by Ravi/).click();
   await picture(waiter, '66-phone-orders-done');
 
-  // ── The party leaves ──
-  await owner.getByRole('button', { name: 'Guests left, free table 3' }).click();
+  // ── The party pays and leaves: the table frees itself ──
+  await owner.getByRole('button', { name: /^Bill ₹/ }).click();
+  await owner.getByRole('button', { name: 'UPI', exact: true }).click();
+  await owner.getByRole('button', { name: /received by UPI$/ }).click();
   await expect(asha.getByRole('heading', { name: 'Thank you for your visit' })).toBeVisible({ timeout: 3000 });
   await owner.getByRole('link', { name: 'Floor', exact: true }).click();
   await expect(owner.getByText('0 parties, 0 of 6 tables')).toBeVisible();

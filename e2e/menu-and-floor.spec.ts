@@ -166,7 +166,7 @@ test('a menu comes from a spreadsheet, and a seated table shows everywhere', asy
   await waiter.getByRole('button', { name: 'One guest more' }).click();
   await expect(waiter.getByRole('complementary').getByRole('status').first()).toHaveText('5');
   await picture(waiter, '35-phone-visit');
-  await waiter.getByRole('button', { name: 'Guests left, free table 3' }).click();
+  await waiter.getByRole('button', { name: 'Nothing ordered, free table 3' }).click();
   await expect(owner.getByRole('button', { name: 'Table 3, Free' })).toBeVisible({ timeout: 2000 });
 
   // ── The kitchen has run out of something ──

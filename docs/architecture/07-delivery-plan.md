@@ -202,12 +202,28 @@ State on 9 December 2026:
 | | |
 |---|---|
 | **Features** | Preview, discounts, both splits, issue, void and re-issue, credit notes, printing, PDF, receipt link, WhatsApp share, cash, card, UPI both ways, mixed payment, refunds, cash shifts |
-| **Database** | 0009 |
+| **Database** | 0009, then 0010 and 0011 as built |
 | **Backend** | Tax engine, numbering, gateway adapter, webhooks, reconciliation job |
 | **Frontend** | Bill and payment screens, find and reprint, shift open and close |
 | **Depends on** | Phase 5; **a chartered accountant**; a gateway test account (apply during Phase 4, approval takes time) |
 | **Testing** | At least 200 bills calculated by hand or spreadsheet; random bills checked for "parts equal the total"; two tills racing; webhook late, repeated, missing, forged, wrong amount |
 | **Done when** | The accountant signs off the documents, a simulated day balances to the paisa, and no test can create money or hide it |
+
+State on 9 December 2026:
+
+| Part | State |
+|---|---|
+| Tax engine, numbering | Done in `packages/domain`: prices with or without tax, discounts spread over dishes, round-off to the rupee, bills of supply and receipts; numbers without gaps in one series per till and financial year, also when two tills bill one table at once |
+| Bills | Done. Preview and issue use the same code; discounts with a manager's PIN above the cashier's limit; split by dish into several bills; business guest with GSTIN; void with a reason, and void and issue again |
+| Payments | Done. Cash with change, card, UPI by the restaurant's own QR, part payments and equal shares, mixed methods. A bill cannot be paid twice, also from two tills at once |
+| UPI through a gateway | Done against a test gateway: signed webhooks, which only start a check; the check job; "Check now"; expiry after 10 minutes; late, double and wrong-amount payments kept as extra money to hand back. **Open:** the Razorpay adapter (needs the test account), refunds through the gateway, a setting for the public webhook address (the screen shows the API's own address) |
+| Credit notes, refunds | Done. Dishes given back under their own number, with their share of tax and discount, the notes of a bill adding up to it exactly; money back from the drawer or by UPI, or owed until handed back; manager's PIN |
+| Printing, PDF, receipt link, WhatsApp | Done. Bills and credit notes print through the Phase 5 queue; a PDF; an unguessable receipt link that stops working when the bill is voided; a WhatsApp link the cashier sends. **Open:** the PDF has no Hindi letters (see 02, the PDF risk) |
+| Cash drawer | Done. Opening float, money taken out or put in with a reason, blind count at close, "₹X short" or "more than expected", past shifts for managers |
+| 200 bills calculated by hand | Done as a spreadsheet: [docs/billing/sample-bills.csv](../billing/sample-bills.csv), two checked line by line, and a test that the code gives the same 200 answers. The calculation is explained for the accountant in [docs/billing](../billing/README.md) |
+| Random bills, "parts equal the total" | Done: random bills, splits and credit notes in the domain tests; random credit notes, hand-backs and gateway payments, paid late, twice, wrongly or without a webhook, in `npm run test:random`. After each run every paisa the gateway took is recorded exactly once, and no bill is paid or credited beyond its total |
+| A simulated day balances to the paisa | Done in the browser test: a cashier's day with cash, a discount, UPI, change, a dish given back and the drawer counted at close, which matches |
+| **Accountant's sign-off** | **Open.** The documents, rounding, discounts on prices with tax, and the credit-note process wait for a chartered accountant; the questions are in [docs/billing](../billing/README.md) |
 
 WhatsApp sharing starts as a link the cashier sends from the restaurant's own WhatsApp, which costs nothing. Automatic messages come later and cost [about ₹0.115–0.145 each](https://m.aisensy.com/blog/whatsapp-pricing-update-october-2026/) plus tax.
 
@@ -216,7 +232,7 @@ WhatsApp sharing starts as a link the cashier sends from the restaurant's own Wh
 | | |
 |---|---|
 | **Features** | Dashboard, all reports, GST summary, leakage report, export, feedback; full Super Admin, plan limits, reminders, support tickets |
-| **Database** | 0010 |
+| **Database** | 0012 |
 | **Backend** | Nightly summaries that can be rebuilt, plan checks, subscription jobs |
 | **Frontend** | Dashboard, reports, Super Admin |
 | **Depends on** | Phase 6, with real pilot data |

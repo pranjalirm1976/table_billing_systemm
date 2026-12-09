@@ -7,7 +7,11 @@ import type { ColumnType } from "kysely";
 
 export type BillingInterval = "month" | "year";
 
+export type BillStatus = "draft" | "issued" | "void";
+
 export type DeviceKind = "kds" | "pos" | "print_agent" | "waiter";
+
+export type DocumentType = "bill_of_supply" | "credit_note" | "receipt" | "tax_invoice";
 
 export type FoodType = "egg" | "non_veg" | "veg";
 
@@ -36,6 +40,12 @@ export type OrderSource = "qr" | "waiter";
 export type OrderStatus = "cancelled" | "confirmed" | "pending_approval" | "rejected";
 
 export type OrderType = "delivery" | "dine_in" | "takeaway";
+
+export type PaymentMethod = "card" | "cash" | "other" | "upi";
+
+export type PaymentStatus = "cancelled" | "failed" | "initiated" | "pending" | "succeeded";
+
+export type PaymentVerification = "gateway" | "none" | "staff";
 
 export type PrepStatus = "accepted" | "cancelled" | "new" | "preparing" | "ready" | "served";
 
@@ -71,6 +81,78 @@ export interface AuditLogs {
   ip: string | null;
   reason: string | null;
   restaurant_id: string;
+}
+
+export interface BillDiscounts {
+  amount_paise: Int8;
+  applied_by_staff_id: string;
+  approved_by_staff_id: string | null;
+  bill_id: string;
+  created_at: Generated<Timestamp>;
+  discount_id: string | null;
+  id: Generated<string>;
+  kind: string;
+  reason: string;
+  restaurant_id: string;
+  value: Int8;
+}
+
+export interface BillItems {
+  bill_id: string;
+  description: string;
+  discount_paise: Generated<Int8>;
+  gross_paise: Int8;
+  hsn_sac: string | null;
+  id: Generated<string>;
+  order_item_id: string;
+  quantity: number;
+  restaurant_id: string;
+  tax_group_id: string | null;
+  taxable_paise: Int8;
+  unit_price_paise: Int8;
+}
+
+export interface Bills {
+  branch_id: string;
+  business_date: string;
+  buyer_gstin: string | null;
+  buyer_name: string | null;
+  created_at: Generated<Timestamp>;
+  customer_id: string | null;
+  discount_paise: Generated<Int8>;
+  doc_number: string | null;
+  doc_seq: number | null;
+  doc_type: DocumentType;
+  id: string;
+  issued_at: Timestamp | null;
+  issued_by_staff_id: string | null;
+  items_paise: Generated<Int8>;
+  public_token: string | null;
+  replaces_bill_id: string | null;
+  restaurant_id: string;
+  round_off_paise: Generated<number>;
+  seller_snapshot: Json | null;
+  series_id: string | null;
+  status: Generated<BillStatus>;
+  table_session_id: string | null;
+  tax_paise: Generated<Int8>;
+  taxable_paise: Generated<Int8>;
+  total_paise: Generated<Int8>;
+  updated_at: Generated<Timestamp>;
+  void_reason: string | null;
+  voided_at: Timestamp | null;
+  voided_by_staff_id: string | null;
+}
+
+export interface BillTaxes {
+  amount_paise: Int8;
+  bill_id: string;
+  component: TaxComponent;
+  id: Generated<string>;
+  rate_bps: number;
+  restaurant_id: string;
+  tax_group_id: string;
+  taxable_paise: Int8;
 }
 
 export interface BranchCounters {
@@ -119,6 +201,70 @@ export interface BranchMenuItems {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CashMovements {
+  amount_paise: Int8;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  reason: string;
+  restaurant_id: string;
+  shift_id: string;
+  staff_id: string;
+}
+
+export interface CashShifts {
+  branch_id: string;
+  closed_at: Timestamp | null;
+  closed_by_staff_id: string | null;
+  closing_note: string | null;
+  counted_cash_paise: Int8 | null;
+  device_id: string;
+  expected_cash_paise: Int8 | null;
+  id: Generated<string>;
+  opened_at: Generated<Timestamp>;
+  opened_by_staff_id: string;
+  opening_float_paise: Int8;
+  restaurant_id: string;
+}
+
+export interface CreditNoteItems {
+  bill_item_id: string;
+  credit_note_id: string;
+  id: Generated<string>;
+  quantity: number;
+  restaurant_id: string;
+  taxable_paise: Int8;
+}
+
+export interface CreditNotes {
+  bill_id: string;
+  branch_id: string;
+  business_date: string;
+  doc_number: string;
+  doc_seq: number;
+  id: string;
+  issued_at: Generated<Timestamp>;
+  issued_by_staff_id: string;
+  reason: string;
+  restaurant_id: string;
+  round_off_paise: Generated<number>;
+  series_id: string;
+  tax_paise: Int8;
+  taxable_paise: Int8;
+  taxes: Json;
+  total_paise: Int8;
+}
+
+export interface Customers {
+  created_at: Generated<Timestamp>;
+  erased_at: Timestamp | null;
+  id: Generated<string>;
+  marketing_consent_at: Timestamp | null;
+  name: string | null;
+  phone: string | null;
+  restaurant_id: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface DeviceEnrolmentCodes {
   branch_id: string;
   code_hash: Buffer;
@@ -157,6 +303,17 @@ export interface DiningTables {
   seats: Generated<number>;
   sort_order: Generated<number>;
   updated_at: Generated<Timestamp>;
+}
+
+export interface Discounts {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  kind: string;
+  name: string;
+  restaurant_id: string;
+  updated_at: Generated<Timestamp>;
+  value: Int8;
 }
 
 export interface DomainEvents {
@@ -200,6 +357,19 @@ export interface IdempotencyKeys {
   restaurant_id: string;
   scope: string;
   status_code: number | null;
+}
+
+export interface InvoiceSeries {
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  device_id: string | null;
+  doc_type: DocumentType;
+  financial_year: string;
+  id: Generated<string>;
+  next_number: Generated<number>;
+  prefix: string;
+  restaurant_id: string;
+  tax_registration_id: string;
 }
 
 export interface ItemVariants {
@@ -380,6 +550,57 @@ export interface Orders {
   updated_at: Generated<Timestamp>;
 }
 
+export interface PaymentAccounts {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  key_id: string;
+  provider: string;
+  restaurant_id: string;
+  secret_ciphertext: Buffer;
+  updated_at: Generated<Timestamp>;
+  webhook_path_token: string;
+  webhook_secret_ciphertext: Buffer;
+}
+
+export interface Payments {
+  amount_paise: Int8;
+  bill_id: string;
+  branch_id: string;
+  business_date: string;
+  cash_tendered_paise: Int8 | null;
+  created_at: Generated<Timestamp>;
+  failure_reason: string | null;
+  id: string;
+  idempotency_key: string;
+  is_excess: Generated<boolean>;
+  method: PaymentMethod;
+  payment_account_id: string | null;
+  provider_order_id: string | null;
+  provider_payment_id: string | null;
+  recorded_by_staff_id: string | null;
+  reference: string | null;
+  restaurant_id: string;
+  shift_id: string | null;
+  status: PaymentStatus;
+  succeeded_at: Timestamp | null;
+  tip_paise: Generated<Int8>;
+  updated_at: Generated<Timestamp>;
+  verification: Generated<PaymentVerification>;
+}
+
+export interface PaymentWebhookEvents {
+  error: string | null;
+  event_type: string;
+  id: Generated<string>;
+  payload: Json;
+  payment_account_id: string;
+  processed_at: Timestamp | null;
+  provider_event_id: string;
+  received_at: Generated<Timestamp>;
+  restaurant_id: string;
+}
+
 export interface Permissions {
   description: string;
   key: string;
@@ -465,6 +686,26 @@ export interface QrCodes {
   revoked_at: Timestamp | null;
   table_id: string;
   token: string;
+}
+
+export interface Refunds {
+  amount_paise: Int8;
+  approved_by_staff_id: string;
+  branch_id: string;
+  business_date: string;
+  created_at: Generated<Timestamp>;
+  credit_note_id: string | null;
+  id: string;
+  idempotency_key: string;
+  method: PaymentMethod;
+  payment_id: string;
+  provider_refund_id: string | null;
+  reason: string;
+  requested_by_staff_id: string;
+  restaurant_id: string;
+  shift_id: string | null;
+  status: PaymentStatus;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface Restaurants {
@@ -673,6 +914,16 @@ export interface Users {
   id: string;
 }
 
+export interface VBillBalance {
+  bill_id: string | null;
+  branch_id: string | null;
+  due_paise: Int8 | null;
+  paid_paise: Int8 | null;
+  restaurant_id: string | null;
+  table_session_id: string | null;
+  total_paise: Int8 | null;
+}
+
 export interface VSessionRunningTotal {
   branch_id: string | null;
   items_total_paise: Int8 | null;
@@ -697,17 +948,28 @@ export interface VTableStatus {
 
 export interface DB {
   audit_logs: AuditLogs;
+  bill_discounts: BillDiscounts;
+  bill_items: BillItems;
+  bill_taxes: BillTaxes;
+  bills: Bills;
   branch_counters: BranchCounters;
   branch_event_counters: BranchEventCounters;
   branch_menu_items: BranchMenuItems;
   branches: Branches;
+  cash_movements: CashMovements;
+  cash_shifts: CashShifts;
+  credit_note_items: CreditNoteItems;
+  credit_notes: CreditNotes;
+  customers: Customers;
   device_enrolment_codes: DeviceEnrolmentCodes;
   devices: Devices;
   dining_tables: DiningTables;
+  discounts: Discounts;
   domain_events: DomainEvents;
   floor_areas: FloorAreas;
   guest_sessions: GuestSessions;
   idempotency_keys: IdempotencyKeys;
+  invoice_series: InvoiceSeries;
   item_variants: ItemVariants;
   kitchen_stations: KitchenStations;
   kitchen_tickets: KitchenTickets;
@@ -720,6 +982,9 @@ export interface DB {
   order_item_modifiers: OrderItemModifiers;
   order_items: OrderItems;
   orders: Orders;
+  payment_accounts: PaymentAccounts;
+  payment_webhook_events: PaymentWebhookEvents;
+  payments: Payments;
   permissions: Permissions;
   plan_entitlements: PlanEntitlements;
   plans: Plans;
@@ -729,6 +994,7 @@ export interface DB {
   print_jobs: PrintJobs;
   printers: Printers;
   qr_codes: QrCodes;
+  refunds: Refunds;
   restaurants: Restaurants;
   role_permissions: RolePermissions;
   roles: Roles;
@@ -747,6 +1013,7 @@ export interface DB {
   tax_rates: TaxRates;
   tax_registrations: TaxRegistrations;
   users: Users;
+  v_bill_balance: VBillBalance;
   v_session_running_total: VSessionRunningTotal;
   v_table_status: VTableStatus;
 }

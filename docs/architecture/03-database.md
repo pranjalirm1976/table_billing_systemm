@@ -1,6 +1,6 @@
 # 3. Database (Deliverables 4 and 5)
 
-The complete schema, with every column, type, key, constraint and index, is in ten migration files. Those already in use are in [database/migrations/](../../database/migrations/). The others wait in [sql/](sql/) and move there when their phase starts. This document explains them.
+The complete schema, with every column, type, key, constraint and index, is in twelve migration files. Those already in use are in [database/migrations/](../../database/migrations/). The others wait in [sql/](sql/) and move there when their phase starts. This document explains them.
 
 | Migration | Contents | Phase |
 |---|---|---|
@@ -12,8 +12,10 @@ The complete schema, with every column, type, key, constraint and index, is in t
 | [0006_tables_qr_sessions](../../database/migrations/0006_tables_qr_sessions.sql) | Tables, sessions, QR codes, guests | 2–3 |
 | [0007_orders](../../database/migrations/0007_orders.sql) | Orders, and what QR ordering needs | 3–4 |
 | [0008_kitchen_printing](../../database/migrations/0008_kitchen_printing.sql) | Kitchen tickets, printers, print jobs | 5 |
-| [0009_billing_payments](sql/0009_billing_payments.sql) | Bills, payments, refunds, shifts | 6 |
-| [0010_feedback_reporting](sql/0010_feedback_reporting.sql) | Feedback, report summaries | 7 |
+| [0009_billing_payments](../../database/migrations/0009_billing_payments.sql) | Bills, payments, refunds, shifts | 6 |
+| [0010_credit_balance](../../database/migrations/0010_credit_balance.sql) | What a bill still asks for after credit notes | 6 |
+| [0011_gateway_checks](../../database/migrations/0011_gateway_checks.sql) | Which gateway payments to ask about | 6 |
+| [0012_feedback_reporting](sql/0012_feedback_reporting.sql) | Feedback, report summaries | 7 |
 
 **These files were run, not only written.** They were applied to a real PostgreSQL 17 and checked for tenant isolation and for race conditions (§3.8). They also apply to Supabase's own PostgreSQL 17 image, run locally without superuser rights. They have not been run on a Supabase cloud project.
 
@@ -119,6 +121,9 @@ erDiagram
 - **A print job is printed once, as far as anyone can tell.** Jobs are unique per printer, kind, ticket and copy. A job handed to an agent is `sent`; only that agent's answer makes it `printed` or `failed`. A job that stays `sent` for 60 seconds without an answer goes out again, marked DUPLICATE, as does every copy after the first.
 - **Order item → bill item** is where splitting happens. Two Naans ordered together can sit on two different bills.
 - **Bill → payments** is one-to-many, which gives partial and mixed payments without any extra structure.
+- **What a bill asks for is computed, never stored.** Credited is the sum of its credit notes. Paid is its succeeded payments, without excess ones, less their refunds. Due is total − credited − paid when positive; when negative, it is a refund owed to the guest. A trigger refuses a payment that would take paid past total − credited (0010).
+- **A credit note never changes the bill.** It has its own number in the series `C1/…`, lists the dishes given back with their share of tax and discount, and is computed from the running total of earlier notes, so all notes of a bill add up to the bill exactly. Only the last note carries the rest of the round-off.
+- **Each gateway payment is recorded once.** `provider_payment_id` is unique per account. Money that arrives late, twice or for the wrong amount is kept as a payment with `is_excess`, never lost and never counted towards the bill.
 - **Roles belong to a restaurant** but are copied from five defaults, so one restaurant can later adjust its cashier role without affecting others.
 
 ## 3.5 Multi-tenant isolation: four independent layers

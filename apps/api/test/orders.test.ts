@@ -303,7 +303,7 @@ describe('the next party', () => {
     expect((await r.owner.post(`/sessions/${session?.id}/close`)).code).toBe('ORDERS_WAITING');
     await r.approve();
     await ok(g.phone.post('/public/service-requests', { kind: 'request_bill' }));
-    await ok(r.owner.post(`/sessions/${session?.id}/close`));
+    await ok(r.owner.post(`/sessions/${session?.id}/close`, { unpaid_reason: 'Not billed in this test' }));
     expect(await r.table('1')).toMatchObject({ status: 'available', requests: [] });
 
     expect((await visitOf(g.phone)).status).toBe('closed');
@@ -341,7 +341,7 @@ describe('the next party', () => {
       const id = (await r.table('2')).session?.id;
       const [order, close] = await Promise.all([
         g.order([{ ...g.paneer, quantity: 2 }], 56000),
-        r.owner.post(`/sessions/${id}/close`),
+        r.owner.post(`/sessions/${id}/close`, { unpaid_reason: 'Not billed in this test' }),
       ]);
       expect(close.status).toBe(204);
       expect([200, 409]).toContain(order.status);

@@ -1,6 +1,8 @@
 // What several screens load. Live events name these keys, see follow.ts.
 import type {
   Approver,
+  BillPreview,
+  CashShift,
   Floor,
   Inbox,
   KitchenBoard,
@@ -8,6 +10,7 @@ import type {
   OrderHistory,
   Printing,
   QrOrdering,
+  SessionBills,
   StaffOrder,
   Station,
   TaxGroup,
@@ -90,12 +93,16 @@ export function usePopular() {
   });
 }
 
-export function useApprovers(enabled: boolean) {
+export function useApprovers(
+  enabled: boolean,
+  permission: 'orders.cancel_any' | 'bills.discount' | 'payments.refund' = 'orders.cancel_any',
+) {
   const branchId = useBranchId();
   return useQuery({
-    queryKey: ['approvers'],
+    queryKey: ['approvers', permission],
     enabled,
-    queryFn: async () => (await api.get<{ approvers: Approver[] }>(`/branches/${branchId}/approvers`)).approvers,
+    queryFn: async () =>
+      (await api.get<{ approvers: Approver[] }>(`/branches/${branchId}/approvers?permission=${permission}`)).approvers,
   });
 }
 
@@ -130,5 +137,44 @@ export function usePrinters(enabled = true) {
     queryFn: () => api.get<Printing>(`/printers?branch_id=${branchId}`),
     // A printed job makes no event, and the agent's last visit changes on its own.
     refetchInterval: 30_000,
+  });
+}
+
+/** The bills of a visit, what they still lack, and what is not billed yet. */
+export function useSessionBills(visitId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['bills', visitId],
+    enabled,
+    queryFn: () => api.get<SessionBills>(`/sessions/${visitId}/bills`),
+    staleTime: 0,
+  });
+}
+
+/** What "Bill" would issue now: the total on the button is the total on the paper. */
+export function useBillPreview(visitId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['bill-preview', visitId],
+    enabled,
+    queryFn: () => api.post<BillPreview>(`/sessions/${visitId}/bill-preview`, {}),
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+/** The cash drawer of this device, if a shift is open. */
+export function useShift(enabled = true) {
+  return useQuery({
+    queryKey: ['shift'],
+    enabled,
+    queryFn: async () => (await api.get<{ shift: CashShift | null }>('/shifts/current')).shift,
+  });
+}
+
+/** The payment gateway the till uses for UPI, or null for the restaurant's own UPI ID. */
+export function useGateway() {
+  return useQuery({
+    queryKey: ['payment-gateway'],
+    queryFn: () => api.get<{ provider: string | null }>('/payment-gateway'),
+    staleTime: 5 * 60_000,
   });
 }

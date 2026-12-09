@@ -1,4 +1,12 @@
 -- 0009 · Bills, GST documents, payments, refunds, cash shifts.   Ships in Phase 6
+--
+--   bills, bill_items, bill_taxes, bill_discounts   the GST document and what is on it
+--   invoice_series     gapless numbers per till and financial year (CGST Rule 46)
+--   payments           money received, and who or what confirmed it
+--   credit_notes, refunds, cash_shifts, cash_movements, payment_accounts, webhooks
+--
+-- Totals are calculated by one function in packages/domain (tax.ts) and stored here.
+-- The checks below make sure the stored parts add up and that money cannot appear or vanish.
 
 create type app.document_type  as enum ('tax_invoice','bill_of_supply','receipt','credit_note');
 create type app.bill_status    as enum ('draft','issued','void');
@@ -48,6 +56,7 @@ create table app.invoice_series (
   created_at    timestamptz not null default now(),
   unique (restaurant_id, id),
   unique (tax_registration_id, financial_year, prefix),
+  unique nulls not distinct (branch_id, device_id, doc_type, financial_year),
   foreign key (restaurant_id, tax_registration_id)
     references app.tax_registrations (restaurant_id, id),
   foreign key (restaurant_id, branch_id) references app.branches (restaurant_id, id),

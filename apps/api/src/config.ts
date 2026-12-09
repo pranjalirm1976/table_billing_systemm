@@ -28,6 +28,11 @@ const schema = z.object({
   IMAGE_S3_SECRET: z.string().min(1),
   IMAGE_PUBLIC_URL: z.url(),
   PIN_PEPPER: z.string().min(32),
+  /** Encrypts restaurants' payment gateway keys. 32 random bytes, base64. Without it no gateway can be connected. */
+  PAYMENT_SECRETS_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'Must be 32 bytes, base64')
+    .optional(),
 });
 export type Config = z.infer<typeof schema>;
 

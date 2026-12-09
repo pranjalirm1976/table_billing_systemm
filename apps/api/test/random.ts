@@ -4,7 +4,7 @@
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import type { Floor, GuestHome, Inbox, OrderHistory } from '@pos/contracts';
+import type { Bill, Floor, GuestHome, Inbox, OrderHistory } from '@pos/contracts';
 import { QueryClient, QueryObserver } from '@tanstack/query-core';
 import { sql } from 'kysely';
 import type pg from 'pg';
@@ -13,6 +13,7 @@ import { withResolvedTenant } from '../src/db/index.ts';
 import { COOKIES } from '../src/http/cookies.ts';
 import type { GuestAuth } from '../src/http/routes.ts';
 import { sha256 } from '../src/http/secrets.ts';
+import { checkGatewayPayments, type FakeGateway } from '../src/modules/billing/index.ts';
 import { loadBranch, loadVisit } from '../src/modules/guests/visit.ts';
 import { type Client, category, dish, newRestaurant, ok, type startApp } from './helpers.ts';
 
@@ -204,6 +205,44 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
     await ok(device.client.post('/device/pin-login', { staff_id: staffId, pin }));
     waiters.push(device.client);
   }
+  // Guests can pay by UPI through the test gateway, which also pays late, twice or wrongly.
+  const fake = server.deps.gateways.fake as FakeGateway;
+  await ok(
+    r.owner.post('/payment-accounts', {
+      provider: 'fake',
+      key_id: `key_random_${seed}_${crypto.randomUUID().slice(0, 8)}`,
+      key_secret: 'secret-of-the-key',
+      webhook_secret: 'secret-of-the-webhook',
+    }),
+  );
+  const approval = { staff_id: managerId, pin: managerPin };
+  // Dishes go back at the till, with the manager's PIN, as they would in the restaurant.
+  const till = (await r.enrol('Counter', 'pos')).client;
+  const cashierId = await r.addWithPin('cashier', '2580');
+  await ok(till.post('/device/pin-login', { staff_id: cashierId, pin: '2580' }));
+  /** The gateway tells the server; a webhook may come twice, or never. */
+  const deliver = async (hook: { body: Buffer; headers: Record<string, string>; path: string }) => {
+    const answer = await server.app.inject({
+      method: 'POST',
+      url: hook.path,
+      headers: hook.headers,
+      payload: hook.body,
+    });
+    check('webhook', { status: answer.statusCode, body: answer.body });
+  };
+  const qrsHere = async () =>
+    (
+      await db.query<{ id: string; provider_order_id: string }>(
+        `select id, provider_order_id from app.payments where branch_id = $1 and provider_order_id is not null`,
+        [r.branchId],
+      )
+    ).rows;
+  const billsHere = async () =>
+    (
+      await db.query<{ id: string }>(`select id from app.bills where branch_id = $1 and status = 'issued'`, [
+        r.branchId,
+      ])
+    ).rows;
 
   // ── Screens ──
   const sources: TestSource[] = [];
@@ -248,6 +287,8 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
     if (answer.status >= 500 || answer.status === 400 || answer.status === 422) {
       throw new Error(`Seed ${seed}: ${name} failed with ${answer.status} ${JSON.stringify(answer.body)}`);
     }
+    if (answer.status < 300) counts[`${name} ok`] = (counts[`${name} ok`] ?? 0) + 1;
+    else if (process.env.CODES) counts[`${name} ${answer.code}`] = (counts[`${name} ${answer.code}`] ?? 0) + 1;
     return answer.status < 300;
   };
 
@@ -255,6 +296,27 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
   const staff = () => staffScreens[rng.int(staffScreens.length)] as (typeof staffScreens)[number];
   const tableIn = (floor: Floor | undefined, want: (t: Floor['tables'][number]) => boolean) =>
     rng.pick(floor?.tables.filter(want) ?? []);
+
+  /** Shows a gateway QR for what is due; the guest pays it, mostly correctly. */
+  const gatewayPay = async (billId: string, due: number) => {
+    const shown = await r.owner.post(`/bills/${billId}/payment-qr`, { amount_paise: due });
+    if (!check('paymentQr', shown)) return;
+    const row = await db.query<{ provider_order_id: string }>(
+      'select provider_order_id from app.payments where id = $1',
+      [shown.body.payment_id],
+    );
+    const qrId = row.rows[0]?.provider_order_id ?? '';
+    if (rng.chance(0.15) || fake.qrs.get(qrId)?.closed !== false) return; // walks away; the QR stays
+    const hook = fake.pay(qrId, rng.chance(0.1) ? due + 100 : undefined);
+    const how = rng.int(4);
+    if (how === 0) {
+      // The webhook never comes; the cashier taps "Check now".
+      check('checkPayment', await r.owner.post(`/payments/${shown.body.payment_id}/check`));
+    } else {
+      await deliver(hook);
+      if (how === 1) await deliver(hook); // sent twice
+    }
+  };
 
   const actions: Record<string, () => Promise<void>> = {
     seat: async () => {
@@ -383,7 +445,75 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
     close: async () => {
       const s = staff();
       const table = tableIn(seen(s).floor, (t) => Boolean(t.session));
-      if (table?.session) check('close', await s.client.post(`/sessions/${table.session.id}/close`));
+      if (!table?.session) return;
+      const id = table.session.id;
+      const plain = await s.client.post(`/sessions/${id}/close`);
+      if (check('close', plain) || plain.code !== 'NOT_PAID') return;
+      // Not paid yet: the cashier bills what is open and takes UPI for what is due, which
+      // frees the table. Another person may be doing the same at this moment.
+      const preview = await r.owner.post(`/sessions/${id}/bill-preview`, {});
+      if (check('billPreview', preview)) {
+        check('bill', await r.owner.post(`/sessions/${id}/bills`, { expected_total_paise: preview.body.total_paise }));
+      }
+      const bills = await r.owner.get(`/sessions/${id}/bills`);
+      for (const bill of bills.body?.bills ?? []) {
+        if (bill.status !== 'issued' || bill.due_paise <= 0) continue;
+        if (rng.chance(0.5)) {
+          const body = { id: crypto.randomUUID(), method: 'upi', amount_paise: bill.due_paise, reference: 'random' };
+          check('pay', await r.owner.post(`/bills/${bill.id}/payments`, body));
+        } else {
+          await gatewayPay(bill.id, bill.due_paise);
+        }
+      }
+    },
+    /** A guest pays a gateway QR that is still open: late, a second time, or the wrong amount. */
+    latePay: async () => {
+      const open = (await qrsHere()).filter((q) => fake.qrs.get(q.provider_order_id)?.closed === false);
+      const qr = rng.pick(open);
+      const shown = qr && fake.qrs.get(qr.provider_order_id);
+      if (!qr || !shown || shown.closed) return;
+      const hook = fake.pay(qr.provider_order_id, rng.chance(0.3) ? shown.amount_paise - 100 : undefined);
+      counts.latePay = (counts.latePay ?? 0) + 1;
+      if (rng.chance(0.7)) await deliver(hook);
+      else check('checkPayment', await r.owner.post(`/payments/${qr.id}/check`));
+    },
+    /** A dish goes back on a paid bill, with a manager, sometimes handing the money back. */
+    giveBack: async () => {
+      const row = rng.pick(await billsHere());
+      if (!row) return;
+      const read = await r.owner.get(`/bills/${row.id}`);
+      if (!check('readBill', read)) return;
+      const bill = read.body.bill as Bill;
+      const item = rng.pick(bill.items.filter((i) => i.quantity > i.credited_quantity));
+      if (!item) return;
+      const back = rng.pick(
+        bill.payments.filter((p) => p.status === 'succeeded' && p.method === 'upi' && p.verification !== 'gateway'),
+      );
+      const body = {
+        reason: 'Random',
+        items: [{ bill_item_id: item.id, quantity: 1 + rng.int(item.quantity - item.credited_quantity) }],
+        refund_payment_id: back && rng.chance(0.5) ? back.id : null,
+        print: false,
+        approval,
+      };
+      check('giveBack', await till.post(`/bills/${bill.id}/credit-notes`, body));
+    },
+    /** Money owed back, or paid twice, goes back by hand. */
+    handBack: async () => {
+      const row = rng.pick(await billsHere());
+      if (!row) return;
+      const read = await r.owner.get(`/bills/${row.id}`);
+      if (!check('readBill', read)) return;
+      const bill = read.body.bill as Bill;
+      const payment = rng.pick(
+        bill.payments.filter((p) => p.status === 'succeeded' && p.verification !== 'gateway' && p.refundable_paise > 0),
+      );
+      const owed =
+        payment &&
+        Math.min(payment.is_excess ? payment.refundable_paise : bill.refund_due_paise, payment.refundable_paise);
+      if (!payment || !owed) return;
+      const body = { amount_paise: owed, reason: 'Random', approval };
+      check('handBack', await till.post(`/payments/${payment.id}/refunds`, body));
     },
     call: async () => {
       const guest = rng.pick(guests);
@@ -419,6 +549,9 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
     ['merge', 3],
     ['release', 2],
     ['close', 3],
+    ['latePay', 2],
+    ['giveBack', 2],
+    ['handBack', 2],
     ['call', 2],
     ['resolve', 2],
     ['drop', 3],
@@ -498,8 +631,11 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
       await settle(`after ${names.join(', ')} (step ${done})`);
     }
     for (const s of allScreens()) s.line.down = false;
+    // Webhooks that never came are found by the check job.
+    await checkGatewayPayments(server.deps, '0 seconds');
     await settle('at the end');
     await invariants(db, r.branchId, created, seed);
+    await money(db, r.branchId, fake, seed);
     return { actions: counts, orders: created.size };
   } finally {
     for (const s of [...staffScreens, ...guests.flatMap((g) => g.screen ?? [])]) s.stop();
@@ -573,6 +709,77 @@ async function invariants(db: pg.Pool, branchId: string, created: Set<string>, s
       `select r.id from app.service_requests r where r.branch_id = $1 and r.resolved_at is null
        and r.table_session_id is not null and not exists (
          select 1 from app.table_session_tables t where t.table_id = r.table_id and t.released_at is null)`,
+    ],
+  ];
+  for (const [what, query] of rules) {
+    const { rows } = await db.query(query, [branchId]);
+    if (rows.length) fail(what, rows);
+  }
+}
+
+/**
+ * No step may create or hide money: every paisa the gateway took is a payment, once; no bill
+ * is credited or paid beyond its total; nothing is refunded beyond what was paid.
+ */
+async function money(db: pg.Pool, branchId: string, fake: FakeGateway, seed: number) {
+  const fail = (what: string, rows: unknown) => {
+    throw new Error(`Seed ${seed}: ${what}: ${JSON.stringify(rows)}`);
+  };
+  const qrs = await db.query<{ provider_order_id: string; provider_payment_id: string | null; amount_paise: string }>(
+    `select provider_order_id, provider_payment_id, amount_paise from app.payments
+     where branch_id = $1 and provider_order_id is not null`,
+    [branchId],
+  );
+  const recorded = new Map(
+    qrs.rows.filter((p) => p.provider_payment_id).map((p) => [p.provider_payment_id, Number(p.amount_paise)]),
+  );
+  const taken: [string, number][] = [];
+  for (const qrId of new Set(qrs.rows.map((p) => p.provider_order_id))) {
+    for (const p of fake.qrs.get(qrId)?.payments ?? []) if (p.captured) taken.push([p.id, p.amount_paise]);
+  }
+  const lost = taken.filter(([id, amount]) => recorded.get(id) !== amount);
+  if (lost.length || recorded.size !== taken.length) {
+    fail('gateway money not recorded exactly once', { lost, recorded: recorded.size, taken: taken.length });
+  }
+  const rules: [string, string][] = [
+    [
+      'a bill credited beyond its total',
+      `select b.id from app.bills b where b.branch_id = $1
+       and coalesce((select sum(c.total_paise) from app.credit_notes c where c.bill_id = b.id), 0) > b.total_paise`,
+    ],
+    [
+      // After a credit note the bill may owe the guest money back, but never more than its total is kept.
+      'a bill paid beyond its total',
+      `select b.id from app.bills b where b.branch_id = $1 and app.bill_paid_net(b.id, null) > b.total_paise`,
+    ],
+    [
+      'more handed back for credit notes than they credit',
+      `select b.id from app.bills b where b.branch_id = $1
+       and coalesce((select sum(f.amount_paise) from app.refunds f join app.payments p on p.id = f.payment_id
+                     where p.bill_id = b.id and not p.is_excess and f.status not in ('failed', 'cancelled')), 0)
+           > app.bill_credited(b.id)`,
+    ],
+    [
+      'a payment refunded beyond what was paid',
+      `select p.id from app.payments p where p.branch_id = $1
+       and coalesce((select sum(f.amount_paise) from app.refunds f where f.payment_id = p.id
+                     and f.status not in ('failed', 'cancelled')), 0) > p.amount_paise + p.tip_paise`,
+    ],
+    [
+      'a refund of money that never arrived',
+      `select f.id from app.refunds f join app.payments p on p.id = f.payment_id
+       where f.branch_id = $1 and p.status <> 'succeeded'`,
+    ],
+    [
+      'a closed visit whose bill is still owed',
+      `select b.id from app.bills b join app.table_sessions s on s.id = b.table_session_id
+       join app.v_bill_balance v on v.bill_id = b.id
+       where b.branch_id = $1 and b.status = 'issued' and s.status = 'closed' and v.due_paise > 0`,
+    ],
+    [
+      'a credit note on a bill nobody paid',
+      `select c.id from app.credit_notes c where c.branch_id = $1 and not exists (
+         select 1 from app.payments p where p.bill_id = c.bill_id and p.status = 'succeeded')`,
     ],
   ];
   for (const [what, query] of rules) {

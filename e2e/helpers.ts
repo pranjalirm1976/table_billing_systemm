@@ -42,7 +42,14 @@ export async function addPerson(owner: Page, name: string, role: string, pin: st
 }
 
 /** Connects a new phone and returns it at the list of people. */
-export async function connectPhone(browser: Browser, owner: Page, name: string, usedAs: string, app = POS) {
+export async function connectPhone(
+  browser: Browser,
+  owner: Page,
+  name: string,
+  usedAs: string,
+  app = POS,
+  viewport = PHONE,
+) {
   await owner.getByRole('link', { name: 'Settings', exact: true }).click();
   await owner.getByRole('button', { name: 'Add device' }).click();
   const dialog = owner.getByRole('dialog');
@@ -50,7 +57,7 @@ export async function connectPhone(browser: Browser, owner: Page, name: string, 
   await dialog.getByLabel('Used as').selectOption(usedAs);
   await dialog.getByRole('button', { name: 'Get code' }).click();
   const code = (await dialog.locator('.text-4xl').textContent()) ?? '';
-  const phone = await open(browser, app, PHONE);
+  const phone = await open(browser, app, viewport);
   await phone.getByRole('button', { name: 'Connect this device with a code' }).click();
   await phone.getByLabel('Code').fill(code);
   await phone.getByRole('button', { name: 'Connect', exact: true }).click();

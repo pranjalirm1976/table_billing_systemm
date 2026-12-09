@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.ts';
 import { type Config, loadConfig } from '../src/config.ts';
 import { connect } from '../src/db/index.ts';
 import { AppError } from '../src/http/errors.ts';
+import { fakeGateway } from '../src/modules/billing/index.ts';
 import type { AuthProvider } from '../src/modules/identity/index.ts';
 import { s3Images } from '../src/modules/menu/index.ts';
 import { testUrl } from './global-setup.ts';
@@ -74,6 +75,7 @@ export async function startApp() {
     SUPABASE_URL: 'http://unused.test',
     SUPABASE_PUBLISHABLE_KEY: 'unused',
     PIN_PEPPER: 'test-pepper-test-pepper-test-pepper',
+    PAYMENT_SECRETS_KEY: Buffer.alloc(32, 7).toString('base64'),
   };
   const deps = {
     config,
@@ -81,6 +83,7 @@ export async function startApp() {
     platformDb: connect(config.PLATFORM_DATABASE_URL, 2),
     auth: fakeAuth(),
     images: s3Images(config),
+    gateways: { fake: fakeGateway() },
   };
   const routes: { method: string; url: string; access: string }[] = [];
   const app = await buildApp(deps, (route) => routes.push(route));

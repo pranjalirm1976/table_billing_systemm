@@ -45,30 +45,6 @@ export function visitRoutes(app: FastifyInstance, deps: Deps) {
     },
   });
 
-  // Phase 6 adds bills, and with them: refused while something is unpaid.
-  staffRoute(app, deps, {
-    method: 'POST',
-    url: '/sessions/:id/close',
-    access: 'tables.operate',
-    params: idParams,
-    handler: async ({ tx, auth, params, emit }) => {
-      const visit = requireLive((await lockVisits(tx, auth, [params.id])).visits.get(params.id));
-      const orders = await tx
-        .selectFrom('orders')
-        .where('table_session_id', '=', params.id)
-        .where('status', 'in', ['pending_approval', 'confirmed'])
-        .select('status')
-        .execute();
-      if (orders.some((o) => o.status === 'pending_approval')) {
-        throw new AppError(409, 'ORDERS_WAITING', 'Accept or reject the waiting orders first.');
-      }
-      // Nothing was served: reports should not count it as a visit.
-      const calls = await endVisit(tx, params.id, orders.length ? 'closed' : 'cancelled', auth.staffId);
-      emit(visit.branch_id, 'session.closed', params.id, params.id);
-      for (const call of calls) emit(visit.branch_id, 'service.resolved', call.id, call.visitId);
-    },
-  });
-
   staffRoute(app, deps, {
     method: 'POST',
     url: '/sessions/:id/transfer',

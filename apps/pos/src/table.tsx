@@ -1,5 +1,6 @@
 // One table: what the party has, and what the waiter adds. On a phone this is two steps,
 // dishes and then the review; on a till both sit side by side. docs/architecture/06, 6.2.
+
 import type { Dish, Floor, FloorTable, Menu, ModifierGroup, StaffOrder } from '@pos/contracts';
 import { isAvailable } from '@pos/contracts';
 import {
@@ -20,6 +21,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeDue, Settle } from './billing.tsx';
 import { useFloor, useMenu, usePopular, useRefresh, useVisitOrders } from './data.ts';
 import { type DraftLine, useDraft } from './draft.ts';
 import { elapsed, useNow } from './now.ts';
@@ -89,6 +91,7 @@ function TableScreen({ table, floor, menu }: { table: FloorTable; floor: Floor; 
     table.waiting || table.requests.length || (table.session && !draft.draft.lines.length) ? 'table' : 'dishes',
   );
   const [choosing, setChoosing] = useState<Dish | null>(null);
+  const [change, setChange] = useState<number | null>(null);
   const can = useCan();
   const together = floor.tables.filter((t) => t.session && t.session.id === table.session?.id);
   const title = together.length > 1 ? `Tables ${together.map((t) => t.label).join(' + ')}` : `Table ${table.label}`;
@@ -144,6 +147,15 @@ function TableScreen({ table, floor, menu }: { table: FloorTable; floor: Floor; 
           <PartyPanel table={table} together={together} />
           {can('orders.create') && (
             <NewDishes table={table} index={index} draft={draft} total={newTotal} onMore={() => setTab('dishes')} />
+          )}
+          {change !== null && <ChangeDue paise={change} onDone={() => setChange(null)} />}
+          {table.session && (
+            <Settle
+              visitId={table.session.id}
+              label={together.map((t) => t.label).join(' + ')}
+              waiting={Boolean(table.waiting)}
+              onChange={setChange}
+            />
           )}
           {table.session && can('tables.operate') && <PartyActions table={table} floor={floor} together={together} />}
         </aside>
@@ -667,32 +679,9 @@ function PartyActions({ table, floor, together }: { table: FloorTable; floor: Fl
           </Button>
         ))}
       {error}
-      <CloseButton sessionId={session.id} label={together.map((t) => t.label).join(' + ')} />
       {dialog === 'move' && <MoveDialog table={table} floor={floor} onClose={() => setDialog(null)} />}
       {dialog === 'join' && <JoinDialog table={table} floor={floor} onClose={() => setDialog(null)} />}
     </section>
-  );
-}
-
-function CloseButton({ sessionId, label }: { sessionId: string; label: string }) {
-  const refresh = useRefresh('floor', 'orders');
-  const { run, busy, error } = useAction();
-  return (
-    <>
-      <Button
-        className="justify-self-start"
-        disabled={busy}
-        onClick={() =>
-          run(async () => {
-            await api.post(`/sessions/${sessionId}/close`);
-            await refresh();
-          })
-        }
-      >
-        Guests left, free {label.includes('+') ? 'tables' : 'table'} {label}
-      </Button>
-      {error}
-    </>
   );
 }
 

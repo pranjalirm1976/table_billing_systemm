@@ -7,11 +7,14 @@ import { useCart } from './cart.ts';
 import { CartBar, CartSheet } from './cart-sheet.tsx';
 import { useHome } from './live.ts';
 import { MenuView } from './menu.tsx';
+import { ReceiptPage } from './receipt.tsx';
 import { TableView } from './table.tsx';
 
 const token = location.pathname.match(/^\/t\/([\w-]{22,64})\/?$/)?.[1];
+const receipt = location.pathname.match(/^\/r\/([\w-]{22,64})\/?$/)?.[1];
 
 function App() {
+  if (receipt) return <ReceiptPage token={receipt} />;
   if (!token)
     return (
       <Message title="Scan the code on your table">Open the camera of your phone and point it at the code.</Message>

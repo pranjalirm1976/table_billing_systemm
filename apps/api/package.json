@@ -10,6 +10,7 @@
     "@fastify/rate-limit": "^11.3.0",
     "@node-rs/argon2": "^2.2.2",
     "@pos/contracts": "^0.0.0",
+    "@pos/domain": "^0.0.0",
     "@supabase/supabase-js": "^2.120.0",
     "aws4fetch": "^1.0.20",
     "fastify": "^5.12.8",

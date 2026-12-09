@@ -182,7 +182,7 @@ export async function loadTickets(tx: Tx, filter: Filter): Promise<KitchenTicket
 
 // ── Printing ────────────────────────────────────────────────────────────────
 
-type JobKind = 'kot' | 'kot_cancel' | 'test';
+type JobKind = 'kot' | 'kot_cancel' | 'bill' | 'receipt' | 'shift_report' | 'test';
 
 /** One job per working printer of the station. `copy` above 1 prints DUPLICATE. */
 export async function queueForStation(
