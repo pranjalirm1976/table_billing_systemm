@@ -168,7 +168,13 @@ Locks are always taken in the same order: **table → session → order item →
 
 There is one remaining gap in `approve_first`. Someone holding a photo could order onto a table that is occupied right now. Every order shows on the table's phones and the waiter's, a value cap sends large orders to approval, and rotating the code ends it. Competitors accept similar friction: Petpooja's [scan-and-order page](https://petpooja.com/poss/scan-and-order) describes staff validating orders with a one-time code.
 
-**Moving and merging.** On a transfer, the guests' phones follow, because they are tied to the visit. On a merge, the smaller session's orders move to the larger, it is marked `merged`, and its guests are forwarded.
+**Moving and merging.** On a transfer, the guests' phones follow, because they are tied to the visit, and open calls move with the party. Joining a *free* table simply adds it to the visit. Joining an *occupied* table merges the two parties: the other visit's orders, phones and calls move to the one the waiter is standing at, guest counts add up, the earlier start time is kept, and the other visit is marked `merged`. Its phones get `session.merged`, their stream ends, and they reconnect into the joined visit. A merge is refused while either bill is being prepared. Freeing one table of several keeps the party at the rest; the last table cannot be freed, only closed.
+
+Order labels name every table the party sits at ("1 + 2"). After the visit ends they name the tables it had at the end, so closing a table does not rename its orders in history.
+
+**Waiter orders** are confirmed at once and go to the kitchen. A phone that sends an order for a table that already has a party adds it to that party, following a merge if there was one. An order taken more than 10 minutes ago (it waited in the phone's queue) is refused with `TABLE_CHANGED` if the table is now free, or now holds a party that arrived after it was taken: the waiter checks who sits there and sends it again.
+
+**Taking a dish back.** A waiter may cancel a dish, or a whole order, with a reason while nothing in it has been started and it was accepted less than 5 minutes ago. After that, or once the kitchen has started, a manager confirms with their PIN on the same device. Five wrong PINs lock that manager's PIN for 5 minutes. Cancelled quantities stay on the order, struck through, with their reason; nothing is deleted. Nothing can be taken back once the bill is being prepared; that is a void, in Phase 5.
 
 ## 5.6 When things go wrong on the floor
 
@@ -179,6 +185,8 @@ There is one remaining gap in `approve_first`. Someone holding a photo could ord
 | Guest wants another dish after the bill | **Reopen**: the bill is voided with a reason, ordering resumes, a new bill is issued later |
 | Guest leaves without paying | A manager closes the table as "unpaid" with a reason. The bill stays issued with its due amount and shows in the leakage report. The accountant decides its tax treatment |
 | Table opened by mistake | Close with no orders: session `cancelled`, not counted |
+| Table closed while a QR order still waits | Refused with `ORDERS_WAITING`: accept or reject it first |
+| Waiter's phone loses the connection mid-order | The order waits on the phone and goes when it is back; see 5.10 |
 | Kitchen printer out of paper | Job fails, POS shows a red banner, tickets remain on screen and can be resent to another printer |
 
 ## 5.7 What updates, for whom
@@ -190,6 +198,9 @@ There is one remaining gap in `approve_first`. Someone holding a photo could ord
 | `ticket.advanced` | Status | Alert when ready | Moves column | Status |
 | `order.item_cancelled` | Total | Notice | Struck through, sound | Removed |
 | `service.requested` | Badge | Alert | – | "On the way" |
+| `service.resolved` | Badge cleared | – | – | Button back |
+| `session.moved`, `session.merged`, `session.changed` | Floor, table | Floor, table | – | Table name; a merged phone reconnects |
+| `guest.moved` | – | – | – | The phone ordered into a new visit: it reconnects |
 | `bill.issued` | Table: billing | Table: billing | – | Final bill |
 | `payment.succeeded` | Due amount | – | – | "Paid" |
 | `session.closed` | Table free | Table free | – | Receipt, feedback |
@@ -221,9 +232,11 @@ flowchart LR
 | Server restart or deploy | Clients reconnect after a random 0–5 s, so they do not all arrive together |
 | Screen looks live but is frozen | A heartbeat every 20 s; after 45 s of silence the screen shows "Reconnecting", and the kitchen screen shows it large |
 
-Events carry IDs and a status, not full records. On receiving one, the app refreshes the affected query, so processing it twice is harmless. Snapshots include `as_of_seq`, so a client knows exactly where to start listening.
+Events carry IDs and a status, not full records. On receiving one, the app refreshes the affected query, so processing it twice is harmless. Every new connection starts with `hello` and the current number; if that differs from the last number the screen saw, it reloads what it shows. That covers anything loaded just before the stream opened, without numbering every snapshot.
 
-Guests connect to a separate stream filtered by their table session, and only while the page is visible and an order is active.
+Guests connect to a separate stream filtered by their table session, and only while the page is visible and an order is active. A call made after the phone's visit ended has no visit of its own; its events go to the stream of the visit the phone last belonged to, so the phone still sees the waiter coming and the call ending.
+
+The randomised test (`npm run test:random`) checks all of this: waiters, tills and phones as real query caches following the stream, with dropped connections and outages, ordering, merging and closing at random. After every round each screen must show what the database says.
 
 **Known limits.** `NOTIFY` briefly serialises commits across the whole database, which is fine for tens of writes per second and worth measuring at several hundred. It also needs a direct or session-mode connection to Supabase, not the transaction pooler. Test that in Phase 1.
 
@@ -239,7 +252,7 @@ A truthful summary first: **one device can work offline safely. Several devices 
 
 | Stage | When | What works without internet |
 |---|---|---|
-| **1 Resilient** | Phase 4 | Menu and floor stay visible. Waiter orders queue and send later. No billing |
+| **1 Resilient** | Phase 4 (built) | Menu and floor stay visible. Waiter orders queue and send later. No billing |
 | **2 Offline till** | Phase 9 | One nominated terminal takes orders, prints tickets and bills, records cash |
 | **3 Local hub** | Only if customers pay for it | The print agent grows into a small local server, so waiters, kitchen and till keep working together |
 
@@ -259,7 +272,17 @@ A truthful summary first: **one device can work offline safely. Several devices 
 | Edit menu, staff, settings | | | Same |
 | WhatsApp receipt | | Sent later | |
 
-### How it works
+### Stage 1 as built
+
+- The POS and waiter app install as an app; in a production build a service worker keeps the app itself available, and what the screens last showed is kept in IndexedDB, so a reload without a connection shows the floor, menu and orders as they were.
+- **Save first, then send.** Tapping Send stores the order in an outbox in IndexedDB and empties the table's draft in the same step; only then does it go out. The key is made on the phone, so sending it twice does nothing.
+- The outbox is sent in order, by one tab at a time, whenever the connection returns. An order the server refuses (table changed, bill being prepared) goes back into that table's draft, added to anything typed since, with the reason; the waiter decides. Nothing is dropped without someone choosing to.
+- Unsent orders show on the floor ("Not sent"), on the PIN screen and in a notice, and closing the tab asks first.
+- The screen locks when idle only while connected, so a waiter in a dead zone is not locked out of their queue.
+
+Stage 2 will reuse this outbox for the till's commands.
+
+### How it works (stage 2)
 
 ```mermaid
 flowchart LR

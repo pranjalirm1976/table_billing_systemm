@@ -95,16 +95,21 @@ export class EventHub {
       const batch = await withTenant(this.#deps.db, restaurantId, (tx) => readEvents(tx, branchId, after));
       const lines = batch.events.map(({ table_session_id, ...event }) => ({
         visitId: table_session_id,
+        // Joined into another visit, or the phone ordered into a new one: its stream ends, and
+        // it reconnects to the visit it belongs to now.
+        moves:
+          (event.type === 'session.merged' && event.entity_id !== table_session_id) || event.type === 'guest.moved',
         text: `id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`,
       }));
       const reset = `id: ${batch.last_seq}\nevent: reset\ndata: {"seq":${batch.last_seq}}\n\n`;
       const all = lines.map((line) => line.text).join('');
       for (const subscriber of subscribers) {
         const { visitId } = subscriber;
-        const own = visitId ? lines.filter((line) => line.visitId === visitId).map((line) => line.text) : null;
-        const message = batch.reset ? reset : (own?.join('') ?? all);
+        const own = visitId ? lines.filter((line) => line.visitId === visitId) : null;
+        const message = batch.reset ? reset : (own?.map((line) => line.text).join('') ?? all);
         if (message) subscriber.stream.write(message);
         subscriber.seq = batch.last_seq;
+        if (own?.some((line) => line.moves)) subscriber.stream.end();
       }
       if (batch.events.length === BATCH) this.#busy.set(branchId, 'again');
     }

@@ -24,7 +24,7 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | Status | Meaning | Client reaction |
 |---|---|---|
 | 400 | Malformed | Bug: report it |
-| 401 / 403 | Not signed in / not allowed | Login, or offer a manager PIN |
+| 401 / 403 | Not signed in / not allowed | Login, or offer a manager PIN (`APPROVAL_REQUIRED`). A wrong approving PIN is `403 WRONG_PIN`, never 401, so the till does not think it was signed out |
 | 404 | Missing, or another restaurant's | Same answer for both, so nothing leaks |
 | 409 | The world changed (`PRICE_CHANGED`, `SESSION_CLOSED`, `BILL_OVERPAID`) | Refresh and ask |
 | 422 | Valid but refused by a rule | Show the message |
@@ -50,7 +50,7 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | GET | `/devices` · DELETE `/devices/{id}` | `settings.manage` |
 | GET | `/device` | Enrolled device; names for the PIN screen |
 | POST | `/device/pin-login` | Enrolled device |
-| POST | `/approvals` | Phase 4. Any staff session; a manager's PIN returns a single-use approval |
+| GET | `/branches/{id}/approvers` | Any staff; who may approve a given permission here, for the PIN prompt |
 
 ### Restaurant setup
 
@@ -85,14 +85,15 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 
 | Method | Path | Permission |
 |---|---|---|
-| GET | `/branches/{id}/floor` | Any staff; all tables, status, totals, duration and `as_of_seq` |
+| GET | `/branches/{id}/floor` | Any staff; all tables, status, totals, guests, calls and how long they have sat |
 | POST, PATCH, DELETE | `/tables[/{id}]`, `/areas[/{id}]` | `tables.manage` |
 | PUT | `/tables/{id}/manual-status` | `tables.operate` |
 | POST | `/tables/{id}/sessions` | `tables.operate`; seat a party |
 | PATCH | `/sessions/{id}` | `tables.operate`; number of guests |
 | GET | `/sessions/{id}` | Any staff; its orders. Total, guests and requests are part of the floor |
 | POST | `/sessions/{id}/transfer` | `tables.operate` |
-| POST | `/sessions/{id}/merge` | `tables.operate` |
+| POST | `/sessions/{id}/merge` | `tables.operate`; a free table joins the party, an occupied one merges into it |
+| POST | `/sessions/{id}/release` | `tables.operate`; frees one of several tables |
 | POST | `/sessions/{id}/close` | `tables.operate`; refused while orders wait for an answer. From Phase 6 also while money is due, unless a manager marks it unpaid with a reason |
 | POST | `/tables/{id}/qr-code/rotate` | `tables.manage` |
 | POST | `/service-requests/{id}/resolve` | `tables.operate` |
@@ -102,12 +103,14 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | Method | Path | Permission |
 |---|---|---|
 | POST | `/orders` | `orders.create` |
-| GET | `/branches/{id}/orders` | Any staff; waiting orders and calls, and the latest 50 of today |
+| GET | `/branches/{id}/orders` | Any staff; waiting orders and calls |
+| GET | `/branches/{id}/orders/history?date=&before=` | Any staff for today; another day needs `reports.view`. Pages of 30 |
+| GET | `/branches/{id}/popular-dishes` | Any staff; the 12 most ordered in 14 days, for the waiter's first screen |
 | GET | `/orders?status=&date=&table=` | Any staff |
 | GET | `/orders/{id}` | Any staff |
 | POST | `/orders/approve` | `orders.approve`; the ids that were on the screen, so one that arrived a moment ago is not accepted unseen |
 | POST | `/orders/{id}/reject` | `orders.approve`; with a reason, which the guest sees |
-| POST | `/orders/{id}/cancel` | `orders.cancel_new` or `orders.cancel_any` |
+| POST | `/orders/{id}/cancel` | `orders.cancel_new` while nothing is started and it is under 5 minutes old; otherwise approval for `orders.cancel_any` |
 | POST | `/order-items/{id}/cancel` | Same; quantity and reason |
 | GET | `/kitchen/tickets?station_id=` | `kitchen.update` |
 | POST | `/kitchen/tickets/{id}/advance` | `kitchen.update` (up to ready), `orders.serve` (served) |
@@ -220,7 +223,7 @@ Idempotency-Key: 0193f0d1-...
 {
   "mode": "single",
   "discount": { "kind": "percent", "value": 1000, "reason": "Regular guest" },
-  "approval_token": "apr_...",
+  "approval": { "staff_id": "0193e2aa-...", "pin": "5937" },
   "expected_total_paise": 86900
 }
 ```
@@ -244,7 +247,7 @@ Idempotency-Key: 0193f0d1-...
   }]
 }
 ```
-The cashier's own limit is 5%. Without `approval_token` this returns `403 APPROVAL_REQUIRED` and the screen asks for a manager's PIN.
+The cashier's own limit is 5%. Without `approval` this returns `403 APPROVAL_REQUIRED` and the screen asks for a manager's PIN.
 
 ### Part cash, part UPI
 
@@ -319,7 +322,7 @@ Each route declares its permission, and a route without one fails the build.
 | Tax, payment, device settings | ● | | | | |
 | Subscription | ● | | | | |
 
-**PIN** means it works once a manager or owner enters theirs. The approval is single-use, lasts 2 minutes, is tied to that one action and amount, and stores both names.
+**PIN** means it works once a manager or owner enters theirs. The approval travels in the request it approves (`approval: {staff_id, pin}`), on a device the restaurant enrolled, so it can only ever approve that one action with that amount; there is no token to reuse. It is checked in its own transaction first, so five wrong tries lock that manager's PIN for 5 minutes even though the action fails. The audit entry stores both names. The PIN is left out of the idempotency check, so a retry with the same key still matches.
 
 One extra rule: a manager cannot give anyone a role with more rights than their own.
 

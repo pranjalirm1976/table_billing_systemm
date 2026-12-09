@@ -215,10 +215,15 @@ export async function listen(base: string, path: string, cookies: Record<string,
       }
     }
   };
-  const reading = response.ok ? read().catch(() => {}) : Promise.resolve();
+  let ended = false;
+  const reading = (response.ok ? read().catch(() => {}) : Promise.resolve()).then(() => {
+    ended = true;
+  });
   return {
     status: response.status,
     messages,
+    /** The server ended the stream. */
+    ended: () => ended,
     changes: () => messages.filter((m) => m.event === 'change'),
     stop: async () => {
       abort.abort();

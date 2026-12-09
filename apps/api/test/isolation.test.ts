@@ -54,6 +54,9 @@ beforeAll(async () => {
   const order = cart(28100, [{ variant_id: inB.variant, option_ids: [secret.choices[0].options[0].id] }]);
   inB.orders = (await ok(guest.post('/public/orders', order))).order_id;
   await ok(guest.post('/public/service-requests', { kind: 'call_waiter' }));
+  inB['order-items'] = (
+    await db.query('select id from app.order_items where restaurant_id = $1 limit 1', [b.me.restaurant.id])
+  ).rows[0].id;
   inB['service-requests'] = (await ok(b.owner.get(`/branches/${b.branchId}/orders`))).requests[0].id;
   await ok(b.owner.put(availability, { state: 'sold_out_today' }));
 
@@ -191,6 +194,11 @@ describe('restaurant A against the data of B', () => {
       'PATCH /v1/sessions/:id': { guest_count: 1 },
       'PUT /v1/branches/:id/qr-ordering': { enabled: false },
       'POST /v1/orders/:id/reject': { reason: 'Taken over' },
+      'POST /v1/orders/:id/cancel': { reason: 'Taken over' },
+      'POST /v1/order-items/:id/cancel': { reason: 'Taken over', quantity: 1 },
+      'POST /v1/sessions/:id/transfer': { from_table_id: null, to_table_id: crypto.randomUUID() },
+      'POST /v1/sessions/:id/merge': { table_id: crypto.randomUUID(), session_id: null },
+      'POST /v1/sessions/:id/release': { table_id: crypto.randomUUID() },
     };
     // Taken from the running app, so a new endpoint is covered (or fails here) by itself.
     const targets = server.routes.filter(

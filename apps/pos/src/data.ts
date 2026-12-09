@@ -1,5 +1,15 @@
-// What several screens load. Live events name these keys, see live.ts.
-import type { Floor, Inbox, Menu, QrOrdering, StaffOrder, Station, TaxGroup } from '@pos/contracts';
+// What several screens load. Live events name these keys, see follow.ts.
+import type {
+  Approver,
+  Floor,
+  Inbox,
+  Menu,
+  OrderHistory,
+  QrOrdering,
+  StaffOrder,
+  Station,
+  TaxGroup,
+} from '@pos/contracts';
 import { api } from '@pos/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCan, useMe } from './session.ts';
@@ -66,4 +76,32 @@ export function useTaxGroups() {
 export function useRefresh(...keys: string[]) {
   const client = useQueryClient();
   return () => Promise.all(keys.map((key) => client.invalidateQueries({ queryKey: [key] })));
+}
+
+/** The dishes sold most in the last two weeks, best first. */
+export function usePopular() {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['popular'],
+    queryFn: async () => (await api.get<{ dish_ids: string[] }>(`/branches/${branchId}/popular-dishes`)).dish_ids,
+    staleTime: 30 * 60_000,
+  });
+}
+
+export function useApprovers(enabled: boolean) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['approvers'],
+    enabled,
+    queryFn: async () => (await api.get<{ approvers: Approver[] }>(`/branches/${branchId}/approvers`)).approvers,
+  });
+}
+
+/** One business day's orders, newest first. Without a date: today. */
+export function useHistory(date?: string) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['history', date ?? 'today'],
+    queryFn: () => api.get<OrderHistory>(`/branches/${branchId}/orders/history${date ? `?date=${date}` : ''}`),
+  });
 }

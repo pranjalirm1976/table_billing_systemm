@@ -74,7 +74,9 @@ export function useHome(token: string) {
       source = null;
       if (document.visibilityState !== 'visible') return;
       source = new EventSource(apiUrl('/public/events'), { withCredentials: true });
-      for (const name of ['change', 'reset']) source.addEventListener(name, () => void refreshVisit());
+      // "hello" too: whatever changed before the stream started, or while it was away, is
+      // shown. After joining tables the server ends the stream, and this reconnects to the new visit.
+      for (const name of ['hello', 'change', 'reset']) source.addEventListener(name, () => void refreshVisit());
     };
     follow();
     document.addEventListener('visibilitychange', follow);

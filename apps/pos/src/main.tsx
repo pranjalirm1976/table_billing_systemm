@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
 import { MenuPage } from './menu.tsx';
+import { keepScreens, restoreScreens, startOffline } from './offline.ts';
 import { OrdersPage } from './orders.tsx';
 import { finishLeaving, MeContext } from './session.ts';
 import { SettingsPage } from './settings.tsx';
@@ -25,6 +26,7 @@ import { TaxSettings } from './settings-tax.tsx';
 import { Loading, Shell } from './shell.tsx';
 import { SoldOutPage } from './sold-out.tsx';
 import { StaffPage } from './staff.tsx';
+import { TablePage } from './table.tsx';
 
 const isSignedOut = (error: unknown) => error instanceof RequestError && error.status === 401;
 
@@ -47,6 +49,7 @@ const page = (path: string, component: RouteComponent) => createRoute({ getParen
 const router = createRouter({
   routeTree: root.addChildren([
     page('/', HomePage),
+    page('/tables/$id', TablePage),
     page('/orders', OrdersPage),
     page('/menu', MenuPage),
     // Reading spreadsheets needs a lot of code that nobody else has to download.
@@ -114,10 +117,15 @@ function App() {
 
 const element = document.getElementById('root');
 if (!element) throw new Error('index.html has no #root');
-createRoot(element).render(
-  <StrictMode>
-    <QueryClientProvider client={client}>
-      <App />
-    </QueryClientProvider>
-  </StrictMode>,
-);
+startOffline();
+// The last screens first, so a till that starts without a connection can still take orders.
+void restoreScreens(client).finally(() => {
+  keepScreens(client);
+  createRoot(element).render(
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <App />
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+});

@@ -1,6 +1,6 @@
 // Every endpoint is declared through one of these functions, so access is never forgotten:
 // app.ts refuses to start if a route has no `access` setting.
-import type { Permission } from '@pos/contracts';
+import { approvalBody, type Permission } from '@pos/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest, HTTPMethods } from 'fastify';
 import { sql } from 'kysely';
 import type { z } from 'zod';
@@ -10,6 +10,7 @@ import { emitEvent } from '../modules/events/index.ts';
 import type { Deps } from './context.ts';
 import { COOKIES } from './cookies.ts';
 import { AppError, notSignedIn } from './errors.ts';
+import { approvers, pinProblem, tryPin } from './pin.ts';
 import { sha256 } from './secrets.ts';
 import { asStaff, requirePermission, type StaffAuth } from './session.ts';
 
@@ -56,6 +57,8 @@ export type StaffContext = {
   audit: (entry: Omit<AuditInput, 'actor_type'>) => Promise<void>;
   /** Sent last, just before commit: it holds the branch's event counter. */
   emit: Emit;
+  /** The manager who confirmed this request with a PIN. */
+  approverId: string | null;
 };
 
 export function staffRoute<B extends Schema = undefined, P extends Schema = undefined, Q extends Schema = undefined>(
@@ -64,6 +67,8 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
   shape: Shape<B, P, Q> & {
     /** A permission, or 'any_staff' when every signed-in person may do it. */
     access: Permission | 'any_staff';
+    /** The body may carry an `approval`: the PIN of someone with this permission. */
+    approval?: Permission;
     handler: (ctx: StaffContext & Inputs<B, P, Q>) => Promise<unknown>;
   },
 ) {
@@ -73,6 +78,7 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
     config: { access: shape.access },
     ...(shape.bodyLimit ? { bodyLimit: shape.bodyLimit } : {}),
     handler: async (request, reply) => {
+      const approverId = shape.approval ? await readApproval(deps, request, shape.access, shape.approval) : null;
       const result = await asStaff(deps, request, async (tx, auth) => {
         if (shape.access !== 'any_staff') requirePermission(auth, shape.access);
         const inputs = readInputs(shape, request);
@@ -94,6 +100,7 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
                 ...entry,
               }),
             emit: (...event) => void events.push(event),
+            approverId,
           });
           return { status: statusOf(shape, value), value };
         };
@@ -105,6 +112,35 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
     },
   });
 }
+
+/**
+ * A manager's PIN confirms exactly the request it came with, so there is nothing to steal
+ * or to use twice. Checked in a transaction of its own: a wrong PIN has to be counted even
+ * though the request fails.
+ */
+async function readApproval(
+  deps: Deps,
+  request: FastifyRequest,
+  access: Permission | 'any_staff',
+  permission: Permission,
+): Promise<string | null> {
+  const given = approvalBody.parse(request.body).approval;
+  if (!given) return null;
+  const outcome = await asStaff(deps, request, async (tx, auth) => {
+    if (access !== 'any_staff') requirePermission(auth, access);
+    const [branchId] = auth.branchIds;
+    // Guessing PINs must need a device of the restaurant, not only someone's password.
+    if (!auth.deviceId || !branchId) return 'wrong';
+    const place = { branchId, deviceId: auth.deviceId, ip: request.ip };
+    return tryPin(tx, deps, place, approvers(tx, branchId, permission), given);
+  });
+  if (outcome !== 'correct') throw pinProblem(outcome, 403);
+  return given.staff_id;
+}
+
+/** The PIN stays out of the stored hash: four digits behind a fast hash are no secret. */
+const withoutPin = (body: unknown) =>
+  body && typeof body === 'object' && 'approval' in body ? { ...body, approval: undefined } : (body ?? null);
 
 /**
  * Runs a POST once per Idempotency-Key. The key is saved in the same transaction as the
@@ -122,7 +158,7 @@ async function once(
     throw new AppError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Send an Idempotency-Key header with a UUID.');
   }
   const scope = `${auth.staffId}:${url}`;
-  const requestHash = sha256(`${request.url}\n${JSON.stringify(request.body ?? null)}`);
+  const requestHash = sha256(`${request.url}\n${JSON.stringify(withoutPin(request.body))}`);
   // A second copy of the same request waits here until the first one commits.
   const inserted = await tx
     .insertInto('idempotency_keys')

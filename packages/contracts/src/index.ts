@@ -389,6 +389,14 @@ export const manualStatusBody = z.object({ status: z.enum(MANUAL_STATUSES) });
 const guestCount = z.number('Enter a number').int().min(1).max(200);
 export const seatBody = z.object({ guest_count: guestCount });
 export const sessionUpdateBody = z.object({ guest_count: guestCount });
+export const transferBody = z.object({
+  /** Only needed when the party sits at several tables. */
+  from_table_id: z.uuid().nullable(),
+  to_table_id: z.uuid(),
+});
+/** `session_id` is the visit the waiter saw at that table, or null if it looked free. */
+export const mergeBody = z.object({ table_id: z.uuid(), session_id: z.uuid().nullable() });
+export const releaseBody = z.object({ table_id: z.uuid() });
 
 // ── QR ordering ─────────────────────────────────────────────────────────────
 export const APPROVAL_MODES = ['approve_first', 'approve_all', 'auto'] as const;
@@ -403,23 +411,48 @@ export const qrOrderingBody = z.object({
 export const qrParams = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/) });
 
 // ── Orders ──────────────────────────────────────────────────────────────────
-export const guestOrderBody = z.object({
-  /** Made once per cart. Sending it again returns the first order. */
-  client_request_id: z.uuid(),
-  items: z
+const orderLines = (most: number) =>
+  z
     .array(
       z.object({
         variant_id: z.uuid(),
-        quantity: z.number().int().min(1).max(20, 'At most 20 of one dish'),
+        quantity: z.number().int().min(1).max(most, `At most ${most} of one dish`),
         option_ids: z.array(z.uuid()).max(40),
         instructions: optionalText(200),
       }),
     )
     .min(1, 'Choose something first')
-    .max(40, 'At most 40 different dishes in one order'),
+    .max(40, 'At most 40 different dishes in one order');
+export const guestOrderBody = z.object({
+  /** Made once per cart. Sending it again returns the first order. */
+  client_request_id: z.uuid(),
+  items: orderLines(20),
   /** What the guest saw. Never used as a price. */
   expected_total_paise: z.number().int().min(0),
   confirm_repeat: z.boolean(),
+});
+/** From a waiter's phone or the till, possibly some time after it was taken. */
+export const waiterOrderBody = z.object({
+  client_request_id: z.uuid(),
+  table_id: z.uuid(),
+  /** The visit the waiter saw at that table, or null if it looked free. */
+  session_id: z.uuid().nullable(),
+  guest_count: guestCount.nullable(),
+  items: orderLines(99),
+  /** An age, not a time: clocks of cheap phones are often wrong. */
+  taken_seconds_ago: z.number().int().min(0).max(86_400),
+  /** Who took it, when someone else is signed in by the time it can be sent. */
+  taken_by: z.uuid().nullable(),
+});
+/** A manager confirms one action by typing their PIN on the device of the person asking. */
+const approval = z.object({ staff_id: z.uuid(), pin: z.string().regex(/^\d{4,6}$/, 'A PIN has 4 to 6 digits') });
+export const approvalBody = z.object({ approval: approval.optional() });
+export const cancelOrderBody = approvalBody.extend({ reason: text(120) });
+export const cancelItemBody = cancelOrderBody.extend({ quantity: z.number().int().min(1).max(99) });
+export const orderHistoryQuery = z.object({
+  /** Today when left out. */
+  date: z.iso.date().optional(),
+  before: z.coerce.number().int().min(1).optional(),
 });
 export const approveBody = z.object({ order_ids: z.array(z.uuid()).min(1).max(50) });
 export const rejectBody = z.object({ reason: text(120) });
@@ -624,7 +657,9 @@ export type OrderItem = {
   /** Null when the dish has only one size. */
   size: string | null;
   food_type: FoodType;
+  /** Without the cancelled ones. */
   quantity: number;
+  cancelled: { quantity: number; reason: string } | null;
   options: string[];
   instructions: string | null;
   total_paise: number;
@@ -638,9 +673,20 @@ export type Order = {
   total_paise: number;
   items: OrderItem[];
 };
-export type StaffOrder = Order & { table: string; source: 'qr' | 'waiter'; decided_by: string | null };
+/** `table` names all tables of the party, like "4 + 5". */
+export type StaffOrder = Order & {
+  table: string;
+  source: 'qr' | 'waiter';
+  decided_by: string | null;
+  /** The waiter, for orders that did not come from a guest's phone. */
+  taken_by: string | null;
+};
 export type ServiceRequest = { id: string; kind: ServiceKind; table: string; created_at: string };
-export type Inbox = { waiting: StaffOrder[]; requests: ServiceRequest[]; recent: StaffOrder[] };
+export type Inbox = { waiting: StaffOrder[]; requests: ServiceRequest[] };
+/** Newest first. `next` continues with older ones. */
+export type OrderHistory = { date: string; orders: StaffOrder[]; next: number | null };
+export type Approver = { id: string; display_name: string; role_name: string };
+export type WaiterOrderResult = { order_id: string; order_no: number; session_id: string };
 
 export type QrOrdering = {
   enabled: boolean;

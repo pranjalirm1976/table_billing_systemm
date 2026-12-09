@@ -112,7 +112,11 @@ describe('the table 3 scenario', () => {
     const sent = await Promise.all(guests.map((g) => g.order([g.paneer], 28000)));
     expect(sent.map((s) => s.status)).toEqual(sent.map(() => 200));
     for (const label of ['1', '2', '3']) expect((await r.table(label)).session?.total_paise).toBe(56000);
-    expect((await r.inbox()).recent.map((o) => o.order_no)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(
+      (await ok(r.owner.get(`/branches/${r.branchId}/orders/history`))).orders.map(
+        (o: { order_no: number }) => o.order_no,
+      ),
+    ).toEqual([6, 5, 4, 3, 2, 1]);
   });
 
   it('joins a party that a waiter seated', async () => {

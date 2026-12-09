@@ -1,13 +1,23 @@
-import { approveBody, type Inbox, idParams, rejectBody, type ServiceKind, type StaffOrder } from '@pos/contracts';
+import {
+  approveBody,
+  type Inbox,
+  idParams,
+  type OrderHistory,
+  orderHistoryQuery,
+  rejectBody,
+  type ServiceKind,
+  type StaffOrder,
+} from '@pos/contracts';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
 import type { Tx } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
 import { AppError, found } from '../../http/errors.ts';
 import { staffRoute } from '../../http/routes.ts';
-import { requireBranch, type StaffAuth } from '../../http/session.ts';
-import { endVisit } from '../floor/index.ts';
+import { requireBranch, requirePermission } from '../../http/session.ts';
+import { callerRoutes, endVisit } from '../floor/index.ts';
 import { forStaff, loadOrders } from './read.ts';
+import { lockOrder, lockOrders, waiterRoutes } from './waiter.ts';
 
 export { lockGuestTable, placeGuestOrder } from './place.ts';
 export { forGuest, loadOrders } from './read.ts';
@@ -29,16 +39,6 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
         .orderBy('placed_at')
         .select('id')
         .execute();
-      const recent = await tx
-        .selectFrom('orders as o')
-        .innerJoin('branches as b', 'b.id', 'o.branch_id')
-        .where('o.branch_id', '=', params.id)
-        .where('o.status', '<>', 'pending_approval')
-        .where('o.business_date', '=', sql<string>`app.business_date(now(), b.timezone, b.business_day_start)`)
-        .orderBy('o.order_no', 'desc')
-        .limit(50)
-        .select('o.id')
-        .execute();
       const requests = await tx
         .selectFrom('service_requests as r')
         .innerJoin('dining_tables as t', 't.id', 'r.table_id')
@@ -50,7 +50,6 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
         .execute();
       return {
         waiting: (await loadOrders(tx, idsOf(waiting))).map(forStaff),
-        recent: (await loadOrders(tx, idsOf(recent))).map(forStaff),
         requests: requests.map((r) => ({ ...r, created_at: r.created_at.toISOString() })),
       };
     },
@@ -79,6 +78,60 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
     },
   });
 
+  staffRoute(app, deps, {
+    method: 'GET',
+    url: '/branches/:id/orders/history',
+    access: 'any_staff',
+    params: idParams,
+    query: orderHistoryQuery,
+    handler: async ({ tx, auth, params, query }): Promise<OrderHistory> => {
+      requireBranch(auth, params.id);
+      const today = await todayOf(tx, params.id);
+      const date = query.date ?? today;
+      // Everyone needs today's orders during service. Earlier days are reports.
+      if (date !== today) requirePermission(auth, 'reports.view');
+      const page = 30;
+      const rows = await tx
+        .selectFrom('orders')
+        .where('branch_id', '=', params.id)
+        .where('business_date', '=', date)
+        .where('status', '<>', 'pending_approval')
+        .$if(query.before !== undefined, (q) => q.where('order_no', '<', query.before ?? 0))
+        .orderBy('order_no', 'desc')
+        .limit(page + 1)
+        .select(['id', 'order_no'])
+        .execute();
+      const shown = rows.slice(0, page);
+      return {
+        date,
+        orders: (await loadOrders(tx, idsOf(shown))).map(forStaff),
+        next: rows.length > page ? (shown.at(-1)?.order_no ?? null) : null,
+      };
+    },
+  });
+
+  // What a waiter looks for first: the dishes this restaurant actually sells most.
+  staffRoute(app, deps, {
+    method: 'GET',
+    url: '/branches/:id/popular-dishes',
+    access: 'any_staff',
+    params: idParams,
+    handler: async ({ tx, auth, params }) => {
+      requireBranch(auth, params.id);
+      const { rows } = await sql<{ id: string }>`
+        select i.menu_item_id as id from app.orders o
+        join app.order_items i on i.order_id = o.id
+        where o.branch_id = ${params.id} and o.status = 'confirmed'
+          and o.business_date > ${await todayOf(tx, params.id)}::date - 14
+        group by i.menu_item_id
+        order by sum(i.quantity - i.cancelled_quantity) desc, i.menu_item_id
+        limit 12`.execute(tx);
+      return { dish_ids: rows.map((row) => row.id) };
+    },
+  });
+
+  waiterRoutes(app, deps);
+
   // Names the orders that were on the screen, so one that arrived meanwhile is not accepted unseen.
   staffRoute(app, deps, {
     method: 'POST',
@@ -86,22 +139,12 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
     access: 'orders.approve',
     body: approveBody,
     handler: async ({ tx, auth, body, emit }) => {
-      const orders = await tx
-        .selectFrom('orders')
-        .where('id', 'in', body.order_ids)
-        .orderBy('id') // always in this order, so two waiters never wait for each other
-        .select(['id', 'branch_id', 'status', 'table_session_id'])
-        .forUpdate()
-        .execute();
-      for (const id of body.order_ids) {
-        requireBranch(
-          auth,
-          found(
-            orders.find((o) => o.id === id),
-            'This order',
-          ).branch_id,
+      const { orders } = await lockOrders(tx, auth, body.order_ids);
+      for (const id of body.order_ids)
+        found(
+          orders.find((o) => o.id === id),
+          'This order',
         );
-      }
       const refused = orders.find((o) => o.status === 'rejected' || o.status === 'cancelled');
       if (refused) throw await alreadyDecided(tx, refused.id);
       // Accepted by a colleague a second ago is what this person wanted too.
@@ -137,7 +180,7 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
     params: idParams,
     body: rejectBody,
     handler: async ({ tx, auth, params, body, audit, emit }) => {
-      const { visitId, order } = await lockOrder(tx, auth, params.id);
+      const { visit: visitId, order } = await lockOrder(tx, auth, params.id);
       if (order.status !== 'pending_approval') throw await alreadyDecided(tx, params.id);
       await tx
         .updateTable('orders')
@@ -159,8 +202,9 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
       });
       emit(order.branch_id, 'order.rejected', params.id, visitId);
       if (visitId && (await isEmptyQrVisit(tx, visitId))) {
-        await endVisit(tx, visitId, 'cancelled', auth.staffId);
+        const calls = await endVisit(tx, visitId, 'cancelled', auth.staffId);
         emit(order.branch_id, 'session.closed', visitId, visitId);
+        for (const call of calls) emit(order.branch_id, 'service.resolved', call.id, call.visitId);
       }
     },
   });
@@ -174,7 +218,7 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
       const row = await tx
         .selectFrom('service_requests')
         .where('id', '=', params.id)
-        .select(['branch_id', 'table_session_id', 'resolved_at'])
+        .select(['branch_id', 'table_session_id', 'guest_session_id', 'resolved_at'])
         .forUpdate()
         .executeTakeFirst();
       const request = found(row, 'This request');
@@ -185,24 +229,10 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
         .set({ resolved_at: sql<Date>`now()`, resolved_by_staff_id: auth.staffId })
         .where('id', '=', params.id)
         .execute();
-      emit(request.branch_id, 'service.resolved', params.id, request.table_session_id);
+      const [call] = await callerRoutes(tx, [{ id: params.id, ...request }]);
+      emit(request.branch_id, 'service.resolved', params.id, call?.visitId ?? null);
     },
   });
-}
-
-/** The visit first, then the order. Two rejections at one table must see each other. */
-async function lockOrder(tx: Tx, auth: StaffAuth, id: string) {
-  const row = await tx.selectFrom('orders').where('id', '=', id).select('table_session_id').executeTakeFirst();
-  const visitId = found(row, 'This order').table_session_id;
-  if (visitId) await tx.selectFrom('table_sessions').where('id', '=', visitId).select('id').forUpdate().execute();
-  const order = await tx
-    .selectFrom('orders')
-    .where('id', '=', id)
-    .select(['branch_id', 'status', 'order_no'])
-    .forUpdate()
-    .executeTakeFirstOrThrow();
-  requireBranch(auth, order.branch_id);
-  return { visitId, order };
 }
 
 /** Opened by a scan, and every order was refused: most likely nobody sits there. */
@@ -213,6 +243,15 @@ async function isEmptyQrVisit(tx: Tx, visitId: string) {
       and not exists (select 1 from app.orders o
         where o.table_session_id = s.id and o.status in ('pending_approval', 'confirmed'))`.execute(tx);
   return rows.length > 0;
+}
+
+async function todayOf(tx: Tx, branchId: string) {
+  const row = await tx
+    .selectFrom('branches')
+    .where('id', '=', branchId)
+    .select(sql<string>`app.business_date(now(), timezone, business_day_start)`.as('today'))
+    .executeTakeFirstOrThrow();
+  return row.today;
 }
 
 async function alreadyDecided(tx: Tx, id: string) {

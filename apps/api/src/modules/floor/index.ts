@@ -5,8 +5,6 @@ import {
   idParams,
   manualStatusBody,
   type ServiceKind,
-  seatBody,
-  sessionUpdateBody,
   type TableStatus,
   tablesCreateBody,
   tableUpdateBody,
@@ -15,10 +13,13 @@ import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
 import type { Tx } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
-import { AppError, fieldError, found, unique } from '../../http/errors.ts';
+import { fieldError, found, unique } from '../../http/errors.ts';
 import { staffRoute } from '../../http/routes.ts';
 import { newQrToken } from '../../http/secrets.ts';
 import { requireBranch, type StaffAuth } from '../../http/session.ts';
+import { lockTable, requireFree, visitRoutes } from './visits.ts';
+
+export { callerRoutes, endVisit, liveTablesOf, liveVisitAt, lockVisits, openVisit, requireLive } from './visits.ts';
 
 const LABEL_TAKEN = ['dining_tables_label_key', 'label', 'There is already a table with this name'] as const;
 const AREA_TAKEN = ['floor_areas_branch_id_name_key', 'name', 'There is already an area with this name'] as const;
@@ -266,117 +267,7 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
     },
   });
 
-  staffRoute(app, deps, {
-    method: 'POST',
-    url: '/tables/:id/sessions',
-    access: 'tables.operate',
-    params: idParams,
-    body: seatBody,
-    handler: async ({ tx, auth, params, body, emit }) => {
-      const table = await lockTable(tx, auth, params.id);
-      await requireFree(tx, params.id, table.label);
-      const session = await openVisit(tx, {
-        restaurant_id: auth.restaurantId,
-        branch_id: table.branch_id,
-        table_id: params.id,
-        opened_via: 'staff',
-        opened_by_staff_id: auth.staffId,
-        guest_count: body.guest_count,
-      });
-      // The reservation has arrived, or the cleaning is over.
-      await tx.updateTable('dining_tables').set({ manual_status: 'none' }).where('id', '=', params.id).execute();
-      emit(table.branch_id, 'session.opened', session.id);
-      return { session };
-    },
-  });
-
-  staffRoute(app, deps, {
-    method: 'PATCH',
-    url: '/sessions/:id',
-    access: 'tables.operate',
-    params: idParams,
-    body: sessionUpdateBody,
-    handler: async ({ tx, auth, params, body, emit }) => {
-      const session = await lockSession(tx, auth, params.id);
-      await tx.updateTable('table_sessions').set(body).where('id', '=', params.id).execute();
-      emit(session.branch_id, 'session.changed', params.id, params.id);
-    },
-  });
-
-  // Phase 6 adds bills, and with them: refused while something is unpaid.
-  staffRoute(app, deps, {
-    method: 'POST',
-    url: '/sessions/:id/close',
-    access: 'tables.operate',
-    params: idParams,
-    handler: async ({ tx, auth, params, emit }) => {
-      const session = await lockSession(tx, auth, params.id);
-      const waiting = await tx
-        .selectFrom('orders')
-        .where('table_session_id', '=', params.id)
-        .where('status', '=', 'pending_approval')
-        .select('id')
-        .executeTakeFirst();
-      if (waiting) throw new AppError(409, 'ORDERS_WAITING', 'Accept or reject the waiting orders first.');
-      await endVisit(tx, params.id, 'closed', auth.staffId);
-      emit(session.branch_id, 'session.closed', params.id, params.id);
-    },
-  });
-}
-
-type NewVisit = {
-  restaurant_id: string;
-  branch_id: string;
-  table_id: string;
-  opened_via: 'qr' | 'staff';
-  opened_by_staff_id: string | null;
-  guest_count: number | null;
-};
-
-/** The table must be locked and free. A unique index refuses a second visit in any case. */
-export async function openVisit(tx: Tx, { table_id, ...visit }: NewVisit) {
-  const session = await tx
-    .insertInto('table_sessions')
-    .values({
-      ...visit,
-      business_date: sql<string>`(
-        select app.business_date(now(), b.timezone, b.business_day_start)
-        from app.branches b where b.id = ${visit.branch_id})`,
-    })
-    .returning(['id', 'opened_at', 'guest_count'])
-    .executeTakeFirstOrThrow();
-  await tx
-    .insertInto('table_session_tables')
-    .values({ restaurant_id: visit.restaurant_id, session_id: session.id, table_id })
-    .execute();
-  return session;
-}
-
-/** Frees the tables and ends what their guests still asked for. The visit must be locked. */
-export async function endVisit(tx: Tx, id: string, status: 'closed' | 'cancelled', staffId: string) {
-  await tx
-    .updateTable('service_requests')
-    .set({ resolved_at: sql<Date>`now()`, resolved_by_staff_id: staffId })
-    .where('resolved_at', 'is', null)
-    .where('table_id', 'in', (eb) =>
-      eb
-        .selectFrom('table_session_tables')
-        .where('session_id', '=', id)
-        .where('released_at', 'is', null)
-        .select('table_id'),
-    )
-    .execute();
-  await tx
-    .updateTable('table_session_tables')
-    .set({ released_at: sql<Date>`now()` })
-    .where('session_id', '=', id)
-    .where('released_at', 'is', null)
-    .execute();
-  await tx
-    .updateTable('table_sessions')
-    .set({ status, closed_at: sql<Date>`now()`, closed_by_staff_id: staffId })
-    .where('id', '=', id)
-    .execute();
+  visitRoutes(app, deps);
 }
 
 async function lockArea(tx: Tx, auth: StaffAuth, id: string) {
@@ -399,43 +290,4 @@ async function requireAreaOf(tx: Tx, id: string, branchId: string) {
     .select('id')
     .executeTakeFirst();
   found(area, 'This area');
-}
-
-/** Everything that happens to a table goes through this lock, so two waiters take turns. */
-async function lockTable(tx: Tx, auth: StaffAuth, id: string) {
-  const row = await tx
-    .selectFrom('dining_tables')
-    .where('id', '=', id)
-    .where('deleted_at', 'is', null)
-    .select(['branch_id', 'label', 'seats'])
-    .forUpdate()
-    .executeTakeFirst();
-  const table = found(row, 'This table');
-  requireBranch(auth, table.branch_id);
-  return table;
-}
-
-async function requireFree(tx: Tx, tableId: string, label: string) {
-  const live = await tx
-    .selectFrom('table_session_tables')
-    .where('table_id', '=', tableId)
-    .where('released_at', 'is', null)
-    .select('id')
-    .executeTakeFirst();
-  if (live) throw new AppError(409, 'TABLE_OCCUPIED', `Guests are sitting at table ${label}.`);
-}
-
-async function lockSession(tx: Tx, auth: StaffAuth, id: string) {
-  const row = await tx
-    .selectFrom('table_sessions')
-    .where('id', '=', id)
-    .select(['branch_id', 'status'])
-    .forUpdate()
-    .executeTakeFirst();
-  const session = found(row, 'This visit');
-  requireBranch(auth, session.branch_id);
-  if (!['open', 'billing'].includes(session.status)) {
-    throw new AppError(409, 'SESSION_CLOSED', 'This visit has already ended.');
-  }
-  return session;
 }
