@@ -20,7 +20,7 @@ npm run dev:api
 npm run dev:pos       # restaurant app: http://localhost:5173
 npm run dev:admin     # Super Admin:    http://localhost:5174
 npm run dev:guest     # guest menu:     http://localhost:5175, opened with a table's code
-npm run dev:worker    # optional: ends trials, deletes old events
+npm run dev:worker    # ends trials, deletes old events, builds the daily summaries
 ```
 
 Emails are not really sent. Read the sign-up codes at http://localhost:54324.

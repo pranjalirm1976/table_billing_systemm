@@ -13,6 +13,7 @@ import {
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BillsPage } from './bills.tsx';
+import { DashboardPage } from './dashboard.tsx';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
 import { KitchenPage } from './kitchen.tsx';
@@ -20,6 +21,7 @@ import { MenuPage } from './menu.tsx';
 import { keepScreens, restoreScreens, startOffline } from './offline.ts';
 import { OrdersPage } from './orders.tsx';
 import { PrinterSettings } from './printers.tsx';
+import { ReportsPage } from './reports.tsx';
 import { finishLeaving, MeContext } from './session.ts';
 import { SettingsPage } from './settings.tsx';
 import { KitchenSettings } from './settings-kitchen.tsx';
@@ -72,6 +74,8 @@ const router = createRouter({
     page('/settings/payments', PaymentSettings),
     page('/staff', StaffPage),
     page('/history', HistoryPage),
+    page('/dashboard', DashboardPage),
+    page('/reports', ReportsPage),
     page('/shift', ShiftPage),
     page('/bills', BillsPage),
     page('/settings', SettingsPage),

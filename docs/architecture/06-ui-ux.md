@@ -41,6 +41,8 @@ RESTAURANT POS                         GUEST MENU                     SUPER ADMI
 
 The dashboard is *not* the home screen for staff. During service nobody needs a chart.
 
+**As built (Phase 7):** the owner still opens on the floor, because in a small restaurant the owner also runs it; the dashboard is the first item of the menu, called Today. It refreshes from the live events and every minute.
+
 ## 6.2 Key screens
 
 ### Floor (the screen that is open 12 hours a day)

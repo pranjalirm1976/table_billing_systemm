@@ -49,6 +49,7 @@ export function Shell() {
 
   const fullScreen = useRouterState({ select: (state) => state.location.pathname.startsWith('/kitchen') });
   const links = [
+    { to: '/dashboard', label: 'Today', show: can('dashboard.view') },
     { to: '/', label: 'Floor', show: can('tables.operate') },
     { to: '/orders', label: 'Orders', show: accepts, count: waiting },
     { to: '/kitchen', label: 'Kitchen', show: can('kitchen.update') },
@@ -57,6 +58,7 @@ export function Shell() {
     { to: '/staff', label: 'Staff', show: can('staff.manage') },
     { to: '/bills', label: 'Bills', show: can('bills.create') },
     { to: '/shift', label: 'Cash', show: can('shifts.operate') },
+    { to: '/reports', label: 'Reports', show: can('reports.view') },
     { to: '/history', label: 'History', show: can('reports.view') },
     { to: '/settings', label: 'Settings', show: true },
   ].filter((l) => l.show);

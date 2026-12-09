@@ -239,6 +239,21 @@ WhatsApp sharing starts as a link the cashier sends from the restaurant's own Wh
 | **Testing** | Every report equals a direct sum of bills; midnight and 31 March boundaries; expiry during service |
 | **Done when** | The pilot owner's own totals match the reports for 7 days |
 
+State on 10 December 2026:
+
+| Part | State |
+|---|---|
+| Reports | Done: sales, dishes, hours, tables, staff, payments with cash drawers, discounts, QR and waiter, GST, leakage, feedback. Any range of business days up to a year; a spreadsheet of each |
+| GST summary | Done: documents, tax by rate (B2B, B2C, less credit notes), HSN and SAC, every number issued with the voided ones, B2B invoices. By the date on the document. **Open:** the accountant's review, together with Phase 6 |
+| Leakage report | Done: voids (printed before or not), tables closed without payment, dishes taken back after cooking started, bills printed again, credit notes, drawers that did not match |
+| Dashboard | Done: today against the same weekday last week at the same time, the last 30 days, what needs attention, what sells, where money may leak, the latest payments |
+| Feedback | Done: stars and a comment on the guest's phone once the visit has closed |
+| Nightly summaries | Done, rebuilt hourly for the last 7 closed days; also the platform's usage per day |
+| Every report equals a direct sum of bills | Done: an evening with cash, UPI, a discount, a void, a credit note, a QR order, a dish taken back after cooking started and a table that left without paying; each report adds up to the same bills. Midnight and 31 March tested by moving bills to 23:30 and 01:30 |
+| Super Admin, plan limits, reminders, support tickets | **Open:** the second part of this phase |
+| Expiry during service | **Open:** with the plan limits |
+| The pilot owner's totals match for 7 days | **Open.** Needs the restaurant |
+
 ### Phase 8: Hardening and launch (4 weeks)
 
 | | |

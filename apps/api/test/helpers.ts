@@ -132,7 +132,11 @@ export class Client {
       else delete this.cookies[cookie.name];
     }
     // biome-ignore lint/suspicious/noExplicitAny: test code reads many shapes
-    const json: any = response.body ? response.json() : undefined;
+    const json: any = !response.body
+      ? undefined
+      : String(response.headers['content-type'] ?? '').includes('json')
+        ? response.json()
+        : response.body; // a spreadsheet or another file, as text
     return { status: response.statusCode, body: json, code: json?.error?.code as string | undefined };
   }
   get = (path: string) => this.send('GET', path);

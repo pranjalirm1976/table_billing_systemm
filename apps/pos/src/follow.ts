@@ -2,7 +2,8 @@
 import type { BranchEvent } from '@pos/contracts';
 import type { QueryClient } from '@tanstack/react-query';
 
-/** Which loaded data an event makes out of date. Loading it twice is harmless. */
+/** Which loaded data an event makes out of date. Loading it twice is harmless. The owner's
+ * dashboard follows money, orders and calls; reports load when asked and are not followed. */
 export const AFFECTED: Record<string, string[]> = {
   'settings.changed': ['me', 'tax-registrations', 'qr', 'kitchen'],
   'menu.changed': ['menu'],
@@ -10,18 +11,39 @@ export const AFFECTED: Record<string, string[]> = {
   'stations.changed': ['stations', 'menu', 'kitchen', 'printers'],
   'tables.changed': ['floor', 'qr'],
   'table.status_changed': ['floor'],
-  'session.opened': ['floor'],
+  'session.opened': ['floor', 'dashboard'],
   // Joined and moved tables change the table names on orders too.
   'session.changed': ['floor', 'orders', 'visit', 'history', 'kitchen', 'bills', 'bill-preview'],
   'session.moved': ['floor', 'orders', 'visit', 'history', 'kitchen', 'bills', 'bill-preview'],
   'session.merged': ['floor', 'orders', 'visit', 'history', 'kitchen', 'bills', 'bill-preview'],
-  'session.closed': ['floor', 'orders', 'visit', 'bills', 'bill-preview'],
-  'order.placed': ['orders', 'floor', 'visit'],
-  'order.confirmed': ['orders', 'floor', 'visit', 'history', 'popular', 'kitchen', 'printers', 'bills', 'bill-preview'],
-  'order.rejected': ['orders', 'floor', 'visit', 'history'],
-  'order.item_cancelled': ['orders', 'floor', 'visit', 'history', 'kitchen', 'printers', 'bills', 'bill-preview'],
-  'service.requested': ['orders', 'floor'],
-  'service.resolved': ['orders', 'floor'],
+  'session.closed': ['floor', 'orders', 'visit', 'bills', 'bill-preview', 'dashboard'],
+  'order.placed': ['orders', 'floor', 'visit', 'dashboard'],
+  'order.confirmed': [
+    'orders',
+    'floor',
+    'visit',
+    'history',
+    'popular',
+    'kitchen',
+    'printers',
+    'bills',
+    'bill-preview',
+    'dashboard',
+  ],
+  'order.rejected': ['orders', 'floor', 'visit', 'history', 'dashboard'],
+  'order.item_cancelled': [
+    'orders',
+    'floor',
+    'visit',
+    'history',
+    'kitchen',
+    'printers',
+    'bills',
+    'bill-preview',
+    'dashboard',
+  ],
+  'service.requested': ['orders', 'floor', 'dashboard'],
+  'service.resolved': ['orders', 'floor', 'dashboard'],
   'guest.moved': [], // only for guests' phones
   'device.enrolled': ['devices', 'printers'],
   'device.removed': ['devices', 'me', 'printers'],
@@ -29,12 +51,12 @@ export const AFFECTED: Record<string, string[]> = {
   'ticket.changed': ['kitchen', 'orders', 'visit'],
   'printing.changed': ['printers'],
   // Money: the table's bills, the floor (a paid table frees itself) and the drawer.
-  'bill.issued': ['bills', 'bill-preview', 'floor', 'visit'],
-  'bill.voided': ['bills', 'bill-preview', 'floor', 'visit'],
-  'payment.recorded': ['bills', 'floor', 'shift'],
-  'bill.credited': ['bills', 'floor', 'shift'],
-  'shift.changed': ['shift', 'shifts'],
-  'printing.failed': ['printers'],
+  'bill.issued': ['bills', 'bill-preview', 'floor', 'visit', 'dashboard'],
+  'bill.voided': ['bills', 'bill-preview', 'floor', 'visit', 'dashboard'],
+  'payment.recorded': ['bills', 'floor', 'shift', 'dashboard'],
+  'bill.credited': ['bills', 'floor', 'shift', 'dashboard'],
+  'shift.changed': ['shift', 'shifts', 'dashboard'],
+  'printing.failed': ['printers', 'dashboard'],
 };
 
 /** The part of a browser's EventSource that is used here. */

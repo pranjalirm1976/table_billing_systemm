@@ -162,7 +162,7 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 | GET | `/public/session` | This visit's orders, statuses and running total |
 | POST | `/public/orders` | Place an order |
 | POST | `/public/service-requests` | Call waiter, request bill |
-| POST | `/public/feedback` | After the bill is settled |
+| POST | `/public/feedback` | Once the visit has closed (`VISIT_NOT_OVER`); once per phone (`FEEDBACK_GIVEN`) |
 | GET | `/public/events` | Live updates for this visit only |
 
 ### Live updates, reports, platform
@@ -173,8 +173,8 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 | GET | `/branches/{id}/changes?after={seq}` | Staff; catch-up after a break |
 | POST | `/device/heartbeat` | Enrolled device, every 20 seconds. Answers how many orders and calls wait, so a locked till still rings |
 | GET | `/print-agent/jobs?wait=` · POST `/print-agent/jobs/{id}/result` | Print agent only (`NOT_A_PRINT_AGENT`). Holds the request up to `wait` seconds (at most 30) until a job arrives. A print agent's key opens nothing else: no PIN sign-in on it (`NOT_A_STAFF_DEVICE`) |
-| GET | `/dashboard` | `dashboard.view` |
-| GET | `/reports/{sales,items,hours,tables,staff,payments,discounts,sources,gst,leakage}` | `reports.view`; `?from=&to=&format=csv` |
+| GET | `/dashboard?branch_id=` | `dashboard.view`; today live against the same weekday last week at the same time, the 30 days before from the summaries |
+| GET | `/reports/{sales,items,hours,tables,staff,payments,discounts,sources,gst,leakage,feedback}` | `reports.view`; `?branch_id=&from=&to=&format=csv`, business days, at most 366. GST goes by the date on the document instead: a bill issued at 01:30 belongs to the previous business day but to the new calendar day, month and financial year. A CSV is UTF-8 with a byte order mark, money in rupees, and cells that start like a formula are quoted |
 | * | `/platform/{restaurants,plans,subscriptions,payments,tickets,analytics}` | Platform admin, separate login with mandatory second factor |
 | POST | `/platform/access-requests` | Needs the owner's grant, 24 hours at most |
 

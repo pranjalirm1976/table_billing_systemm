@@ -107,6 +107,13 @@ beforeAll(async () => {
     [id],
   );
   await db.query(`insert into app.platform_usage_daily (restaurant_id, usage_date) values ($1, current_date)`, [id]);
+  await db.query(`select app.build_day($1, current_date - 3)`, [b.branchId]);
+  await db.query(
+    `insert into app.feedback (restaurant_id, branch_id, table_session_id, guest_session_id, rating, comment)
+     select $1, $2, $3, id, 2, 'Secret complaint' from app.guest_sessions where restaurant_id = $1 limit 1`,
+    [id, b.branchId, inB.sessions],
+  );
+  inB.reports = 'sales';
   inB.shifts = (
     await db.query(
       `insert into app.cash_shifts (restaurant_id, branch_id, device_id, opened_by_staff_id, opening_float_paise)
@@ -312,7 +319,10 @@ describe('restaurant A against the data of B', () => {
         url
           .replace('/v1', '')
           .replace(':id', id)
-          .replace(':itemId', inB['menu/items'] ?? '') + (url.endsWith('/changes') ? '?after=0' : '');
+          .replace(':itemId', inB['menu/items'] ?? '')
+          .replace(':name', id) +
+        (url.endsWith('/changes') ? '?after=0' : '') +
+        (url.startsWith('/v1/reports/') ? `?branch_id=${b.branchId}&from=2026-01-01&to=2026-01-31` : '');
       const caller = url.startsWith('/v1/print-agent/') ? agent : a.owner;
       const response = await caller.send(method, path, bodies[`${method} ${url}`]);
       expect(response.status, `${method} ${url}`).toBe(404);

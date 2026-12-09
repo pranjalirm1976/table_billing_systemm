@@ -1,5 +1,5 @@
-// Background jobs. So far only hourly housekeeping; a job queue arrives with the first work
-// that must survive a restart.
+// Background jobs, every hour: housekeeping, and the summaries of the last 7 closed business
+// days. Both are safe to run again, so nothing needs a queue yet.
 import { sql } from 'kysely';
 import { connect } from './db/index.ts';
 
@@ -17,8 +17,21 @@ async function maintain() {
   }
 }
 
-await maintain();
-const timer = setInterval(maintain, 3_600_000);
+async function summarise() {
+  try {
+    const { rows } = await sql<{ days: number }>`select app.build_summaries(7) as days`.execute(db);
+    console.log(JSON.stringify({ job: 'summaries', branch_days: rows[0]?.days }));
+  } catch (error) {
+    console.error(JSON.stringify({ job: 'summaries', error: (error as Error).message }));
+  }
+}
+
+const hourly = async () => {
+  await maintain();
+  await summarise();
+};
+await hourly();
+const timer = setInterval(hourly, 3_600_000);
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, async () => {
     clearInterval(timer);

@@ -265,6 +265,28 @@ export interface Customers {
   updated_at: Generated<Timestamp>;
 }
 
+export interface DailyBranchSummary {
+  bills_count: number;
+  branch_id: string;
+  built_at: Generated<Timestamp>;
+  business_date: string;
+  by_hour: Json;
+  credit_notes_paise: Int8;
+  discount_paise: Int8;
+  excess_paise: Int8;
+  guests_count: number;
+  items_paise: Int8;
+  orders_count: number;
+  paid_by_method: Json;
+  qr_orders_count: number;
+  restaurant_id: string;
+  round_off_paise: Int8;
+  tax_paise: Int8;
+  taxable_paise: Int8;
+  total_paise: Int8;
+  voided_count: number;
+}
+
 export interface DeviceEnrolmentCodes {
   branch_id: string;
   code_hash: Buffer;
@@ -325,6 +347,17 @@ export interface DomainEvents {
   seq: Int8;
   table_session_id: string | null;
   type: string;
+}
+
+export interface Feedback {
+  branch_id: string;
+  comment: string | null;
+  created_at: Generated<Timestamp>;
+  guest_session_id: string;
+  id: Generated<string>;
+  rating: number;
+  restaurant_id: string;
+  table_session_id: string;
 }
 
 export interface FloorAreas {
@@ -961,11 +994,13 @@ export interface DB {
   credit_note_items: CreditNoteItems;
   credit_notes: CreditNotes;
   customers: Customers;
+  daily_branch_summary: DailyBranchSummary;
   device_enrolment_codes: DeviceEnrolmentCodes;
   devices: Devices;
   dining_tables: DiningTables;
   discounts: Discounts;
   domain_events: DomainEvents;
+  feedback: Feedback;
   floor_areas: FloorAreas;
   guest_sessions: GuestSessions;
   idempotency_keys: IdempotencyKeys;

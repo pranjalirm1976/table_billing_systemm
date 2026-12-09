@@ -1123,3 +1123,106 @@ export type CashShift = {
   closed_by: string | null;
   closing_note: string | null;
 };
+
+// ── Reports, dashboard, feedback ──
+
+export const REPORTS = [
+  'sales',
+  'items',
+  'hours',
+  'tables',
+  'staff',
+  'payments',
+  'discounts',
+  'sources',
+  'gst',
+  'leakage',
+  'feedback',
+] as const;
+export type ReportName = (typeof REPORTS)[number];
+export const reportParams = z.object({ name: z.enum(REPORTS) });
+/** Business days, both included. At most a year and a day, so 1 April to 1 April fits. */
+export const reportQuery = z
+  .object({
+    branch_id: z.uuid(),
+    from: z.iso.date(),
+    to: z.iso.date(),
+    format: z.enum(['json', 'csv']).default('json'),
+  })
+  .refine((q) => q.from <= q.to, { message: 'The first day must come before the last', path: ['to'] })
+  .refine((q) => Date.parse(q.to) - Date.parse(q.from) <= 366 * 86_400_000, {
+    message: 'Choose at most a year',
+    path: ['from'],
+  });
+export type ReportCell = string | number | null;
+export type ReportColumn = {
+  key: string;
+  label: string;
+  /** paise: money; int: a count; date: YYYY-MM-DD; time: an ISO timestamp; percent: 0–100. */
+  kind: 'text' | 'int' | 'paise' | 'date' | 'time' | 'percent' | 'minutes' | 'rating';
+};
+export type ReportSection = {
+  title: string;
+  note?: string;
+  columns: ReportColumn[];
+  rows: Record<string, ReportCell>[];
+  /** The sum of the rows, where a sum means something. */
+  total?: Record<string, ReportCell>;
+};
+export type Report = {
+  name: ReportName;
+  title: string;
+  branch: string;
+  from: string;
+  to: string;
+  sections: ReportSection[];
+};
+
+export const dashboardQuery = z.object({ branch_id: z.uuid() });
+export type Dashboard = {
+  business_date: string;
+  /** Today so far, and the same weekday last week up to the same time. */
+  today: DashboardDay;
+  last_week: DashboardDay;
+  /** The last 30 days before today, oldest first, from the daily summaries. */
+  days: { date: string; total_paise: number; bills: number }[];
+  attention: {
+    waiting_orders: number;
+    open_calls: number;
+    failed_prints: number;
+    unpaid_bills: { id: string; number: string; table: string | null; due_paise: number }[];
+    /** Drawers still open from an earlier day. */
+    old_drawers: number;
+    /** Money to hand back: credit notes not refunded yet, payments made twice. */
+    owed_back_paise: number;
+  };
+  open_tables: number;
+  guests_now: number;
+  /** Orders on tables not billed yet. */
+  running_paise: number;
+  selling: { name: string; quantity: number; paise: number }[];
+  leaking: {
+    voids: number;
+    voids_paise: number;
+    discounts_paise: number;
+    cancelled_after_start: number;
+    cancelled_after_start_paise: number;
+    unpaid_closes: number;
+    credit_notes_paise: number;
+    reprints: number;
+  };
+  recent_payments: { id: string; at: string; method: string; amount_paise: number; table: string | null }[];
+};
+export type DashboardDay = {
+  total_paise: number;
+  bills: number;
+  orders: number;
+  qr_orders: number;
+  guests: number;
+  paid_paise: number;
+};
+
+export const feedbackBody = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(1000).nullable().default(null),
+});

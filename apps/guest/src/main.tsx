@@ -5,6 +5,7 @@ import { type ReactNode, StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useCart } from './cart.ts';
 import { CartBar, CartSheet } from './cart-sheet.tsx';
+import { Feedback } from './feedback.tsx';
 import { useHome } from './live.ts';
 import { MenuView } from './menu.tsx';
 import { ReceiptPage } from './receipt.tsx';
@@ -53,6 +54,7 @@ function Restaurant({ token }: { token: string }) {
     return (
       <Message title="Thank you for your visit">
         {home.restaurant} has closed this table. To order again, scan the code on your table.
+        {home.visit.orders.length > 0 && <Feedback restaurant={home.restaurant} />}
       </Message>
     );
   }
