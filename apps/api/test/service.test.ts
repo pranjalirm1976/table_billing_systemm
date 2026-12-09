@@ -172,7 +172,7 @@ describe('a waiter’s order', () => {
     const r = await atService();
     await ok(r.order('1', [paneer(r)]));
     const first = (await r.visitAt('1')) ?? '';
-    await ok(r.owner.post(`/sessions/${first}/close`));
+    await ok(r.owner.post(`/sessions/${first}/close`, { unpaid_reason: 'Not billed in this test' }));
     const tableId = (await r.table('1')).id;
     // Queued on a phone while the first party was still there.
     const late = await r.order('1', [paneer(r)], { session_id: first, table_id: tableId });
@@ -407,7 +407,7 @@ describe('moving and joining tables', () => {
     const visit = (await r.visitAt('1')) ?? '';
     await ok(r.phone.client.post(`/sessions/${visit}/merge`, { table_id: (await r.table('4')).id, session_id: null }));
     expect(await r.visitAt('4')).toBe(visit);
-    await ok(r.phone.client.post(`/sessions/${visit}/close`));
+    await ok(r.owner.post(`/sessions/${visit}/close`, { unpaid_reason: 'Not billed in this test' }));
     expect((await r.floor()).tables.every((t) => t.status === 'available')).toBe(true);
   });
 
@@ -418,7 +418,7 @@ describe('moving and joining tables', () => {
     await ok(
       r.phone.client.post(`/sessions/${visit}/transfer`, { from_table_id: null, to_table_id: (await r.table('3')).id }),
     );
-    await ok(r.phone.client.post(`/sessions/${visit}/close`));
+    await ok(r.owner.post(`/sessions/${visit}/close`, { unpaid_reason: 'Not billed in this test' }));
     // A close waits for the move's lock, but its now() is when it started: earlier than the move's.
     await db.query(
       `update app.table_session_tables set released_at = released_at + interval '1 second'
@@ -432,7 +432,7 @@ describe('moving and joining tables', () => {
   it('keeps no record of a visit where nothing was ordered', async () => {
     const r = await atService();
     const { session } = await ok(r.owner.post(`/tables/${(await r.table('1')).id}/sessions`, { guest_count: 2 }));
-    await ok(r.owner.post(`/sessions/${session.id}/close`));
+    await ok(r.owner.post(`/sessions/${session.id}/close`, { unpaid_reason: 'Not billed in this test' }));
     const { rows } = await db.query('select status from app.table_sessions where id = $1', [session.id]);
     expect(rows[0].status).toBe('cancelled');
   });
@@ -504,7 +504,7 @@ describe('a call from a phone whose visit has ended', () => {
 
     // A waiter seats the table and later closes it: the call ends with it.
     const { session } = await ok(r.owner.post(`/tables/${(await r.table('2')).id}/sessions`, { guest_count: 2 }));
-    await ok(r.owner.post(`/sessions/${session.id}/close`));
+    await ok(r.owner.post(`/sessions/${session.id}/close`, { unpaid_reason: 'Not billed in this test' }));
     await expect
       .poll(() => stream.changes().map((m) => m.data.type), { timeout: 2000 })
       .toEqual(['service.requested', 'service.resolved']);

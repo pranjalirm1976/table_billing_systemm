@@ -860,3 +860,156 @@ export const agentResultBody = z.object({
   ok: z.boolean(),
   error: z.string().trim().max(200).optional(),
 });
+
+// ── Bills ───────────────────────────────────────────────────────────────────
+export const DOCUMENT_TYPES = ['tax_invoice', 'bill_of_supply', 'receipt'] as const;
+export type DocumentType = (typeof DOCUMENT_TYPES)[number];
+export const PAYMENT_METHODS = ['cash', 'upi', 'card', 'other'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+const paise = z.number().int().min(0).max(100_000_000_00);
+const gstin = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/, 'A GSTIN has 15 characters, like 29ABCDE1234F1Z5');
+
+export const billDiscountBody = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('percent'), value: z.number().int().min(1).max(10_000), reason: text(120) }),
+  z.object({ kind: z.literal('fixed'), value: paise.min(1), reason: text(120) }),
+]);
+const billPart = z.object({
+  items: z
+    .array(z.object({ order_item_id: z.uuid(), quantity: z.number().int().min(1).max(99) }))
+    .min(1, 'Choose at least one dish')
+    .max(200),
+});
+export const billPreviewBody = z.object({
+  /** One bill for everything not billed yet, or one bill per part (split by dish). */
+  mode: z.enum(['single', 'by_item']).default('single'),
+  parts: z.array(billPart).min(1).max(20).optional(),
+  discount: billDiscountBody.nullable().optional(),
+  buyer: z
+    .object({ name: text(120), gstin: gstin.nullable() })
+    .nullable()
+    .optional(),
+});
+export const issueBillsBody = billPreviewBody.extend({
+  /** What the cashier saw. If the table changed since, nothing is issued. */
+  expected_total_paise: paise,
+  print: z.boolean().default(true),
+});
+/** Closing with dishes unbilled or money unpaid needs a manager and a reason. */
+export const closeSessionBody = z.object({ unpaid_reason: text(120).optional() });
+export const voidBillBody = z.object({
+  reason: text(120),
+  /** Issue a new bill at once, with a new number, for the same dishes. */
+  reissue: z.boolean().default(false),
+});
+
+export type BillTaxLine = { component: string; rate_bps: number; taxable_paise: number; amount_paise: number };
+export type BillItem = {
+  id: string;
+  order_item_id: string;
+  description: string;
+  quantity: number;
+  unit_price_paise: number;
+  gross_paise: number;
+  discount_paise: number;
+  taxable_paise: number;
+};
+export type BillTotalsView = {
+  doc_type: DocumentType;
+  items: BillItem[];
+  taxes: BillTaxLine[];
+  items_paise: number;
+  discount_paise: number;
+  taxable_paise: number;
+  tax_paise: number;
+  round_off_paise: number;
+  total_paise: number;
+};
+export type Payment = {
+  id: string;
+  method: PaymentMethod;
+  status: 'initiated' | 'pending' | 'succeeded' | 'failed' | 'cancelled';
+  verification: 'none' | 'staff' | 'gateway';
+  amount_paise: number;
+  tip_paise: number;
+  cash_tendered_paise: number | null;
+  reference: string | null;
+  recorded_by: string | null;
+  created_at: string;
+};
+export type Bill = BillTotalsView & {
+  id: string;
+  status: 'issued' | 'void';
+  doc_number: string;
+  table: string;
+  table_session_id: string | null;
+  issued_at: string;
+  issued_by: string | null;
+  discount_reason: string | null;
+  buyer_name: string | null;
+  buyer_gstin: string | null;
+  paid_paise: number;
+  due_paise: number;
+  payments: Payment[];
+  void_reason: string | null;
+  replaces_bill_id: string | null;
+};
+export type BillPreview = { bills: BillTotalsView[]; total_paise: number; unbilled: number };
+export type SessionBills = {
+  bills: Bill[];
+  /** Dishes served and not on any bill yet. */
+  unbilled_items: number;
+  unbilled_paise: number;
+};
+
+// ── Payments and cash shifts ────────────────────────────────────────────────
+export const paymentBody = z
+  .object({
+    id: z.uuid(),
+    method: z.enum(PAYMENT_METHODS),
+    amount_paise: paise.min(1, 'Enter the amount'),
+    tip_paise: paise.default(0),
+    /** Cash: what the guest handed over. The change is worked out from it. */
+    cash_tendered_paise: paise.nullable().optional(),
+    /** UPI reference or card slip number, to check against the bank later. */
+    reference: z.string().trim().max(60).nullable().optional(),
+  })
+  .refine((p) => p.method !== 'cash' || (p.cash_tendered_paise ?? 0) >= p.amount_paise + p.tip_paise, {
+    message: 'The cash handed over is less than the amount',
+    path: ['cash_tendered_paise'],
+  });
+export const openShiftBody = z.object({ opening_float_paise: paise });
+export const cashMovementBody = z.object({
+  /** Positive: put into the drawer. Negative: taken out. */
+  amount_paise: z
+    .number()
+    .int()
+    .min(-100_000_00)
+    .max(100_000_00)
+    .refine((v) => v !== 0, 'Enter an amount'),
+  reason: text(120),
+});
+export const closeShiftBody = z.object({
+  counted_cash_paise: paise,
+  note: z.string().trim().max(300).nullable().optional(),
+});
+export type CashShift = {
+  id: string;
+  device: string;
+  opened_by: string;
+  opened_at: string;
+  opening_float_paise: number;
+  cash_sales_paise: number;
+  cash_tips_paise: number;
+  movements_paise: number;
+  /** Float + cash sales + tips + movements. */
+  expected_cash_paise: number;
+  counted_cash_paise: number | null;
+  closed_at: string | null;
+  closed_by: string | null;
+  closing_note: string | null;
+};

@@ -383,7 +383,22 @@ export async function randomRun(server: Server, db: pg.Pool, seed: number, steps
     close: async () => {
       const s = staff();
       const table = tableIn(seen(s).floor, (t) => Boolean(t.session));
-      if (table?.session) check('close', await s.client.post(`/sessions/${table.session.id}/close`));
+      if (!table?.session) return;
+      const id = table.session.id;
+      const plain = await s.client.post(`/sessions/${id}/close`);
+      if (check('close', plain) || plain.code !== 'NOT_PAID') return;
+      // Not paid yet: the cashier bills what is open and takes UPI for what is due, which
+      // frees the table. Another person may be doing the same at this moment.
+      const preview = await r.owner.post(`/sessions/${id}/bill-preview`, {});
+      if (check('billPreview', preview)) {
+        check('bill', await r.owner.post(`/sessions/${id}/bills`, { expected_total_paise: preview.body.total_paise }));
+      }
+      const bills = await r.owner.get(`/sessions/${id}/bills`);
+      for (const bill of bills.body?.bills ?? []) {
+        if (bill.status !== 'issued' || bill.due_paise <= 0) continue;
+        const body = { id: crypto.randomUUID(), method: 'upi', amount_paise: bill.due_paise, reference: 'random' };
+        check('pay', await r.owner.post(`/bills/${bill.id}/payments`, body));
+      }
     },
     call: async () => {
       const guest = rng.pick(guests);

@@ -8,6 +8,7 @@ import { ZodError } from 'zod';
 import type { Deps } from './http/context.ts';
 import { AppError } from './http/errors.ts';
 import { auditRoutes } from './modules/audit/index.ts';
+import { billingRoutes } from './modules/billing/index.ts';
 import { eventRoutes } from './modules/events/index.ts';
 import { floorRoutes } from './modules/floor/index.ts';
 import { guestRoutes } from './modules/guests/index.ts';
@@ -96,6 +97,7 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
       menuRoutes(v1, deps);
       floorRoutes(v1, deps);
       orderRoutes(v1, deps);
+      billingRoutes(v1, deps);
       guestRoutes(v1, deps);
       auditRoutes(v1, deps);
       printingRoutes(v1, deps, eventRoutes(v1, deps));
@@ -108,6 +110,19 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
 
 type Answer = { status: number; code: string; message: string; details?: unknown };
 
+const GUARDS: Record<string, string> = {
+  ITEM_ALREADY_BILLED: 'A dish is already on another bill. Load the table again.',
+  ITEM_IS_ON_A_BILL: 'This dish is on a bill. Void the bill first.',
+  ISSUED_BILL_IS_IMMUTABLE: 'An issued bill cannot be changed. Void it and issue a new one.',
+  BILL_IS_VOID: 'This bill was voided.',
+  PAID_BILL_NEEDS_CREDIT_NOTE: 'This bill has payments. Refund them with a credit note instead.',
+  BILL_NOT_PAYABLE: 'This bill cannot take payments.',
+  BILL_OVERPAID: 'That is more than is still due on this bill.',
+  RECEIVED_PAYMENT_IS_IMMUTABLE: 'A received payment cannot be changed.',
+  CREDIT_EXCEEDS_BILL: 'Credit notes cannot add up to more than the bill.',
+  REFUND_EXCEEDS_PAYMENT: 'Refunds cannot add up to more than the payment.',
+};
+
 function toAnswer(error: FastifyError | AppError | ZodError): Answer {
   if (error instanceof AppError) return error;
   if (error instanceof ZodError) {
@@ -119,6 +134,9 @@ function toAnswer(error: FastifyError | AppError | ZodError): Answer {
       details: { fields },
     };
   }
+  // The database's own guards for money (migration 0009): the last line of defence.
+  const guard = error.code === 'P0001' ? GUARDS[error.message] : undefined;
+  if (guard) return { status: 409, code: error.message, message: guard };
   // Keys include the restaurant, so this is an id that is wrong, old or someone else's.
   if (error.code === '23503') {
     return {

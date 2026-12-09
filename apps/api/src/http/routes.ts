@@ -38,7 +38,8 @@ function readInputs<B, P, Q>(shape: Shape<B, P, Q>, request: FastifyRequest) {
   return {
     params: parse(shape.params, request.params),
     query: parse(shape.query, request.query),
-    body: parse(shape.body, request.body),
+    // No body at all reads as an empty one: a form with only optional fields may send nothing.
+    body: parse(shape.body, request.body ?? {}),
   } as Inputs<B, P, Q>;
 }
 

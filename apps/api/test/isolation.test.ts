@@ -35,6 +35,8 @@ beforeAll(async () => {
   );
   const rate = { kind: 'gst', rate_bps: 500, effective_from: '2026-04-01' };
   inB['tax-groups'] = (await ok(b.owner.post('/tax-groups', { name: 'Secret tax', hsn_sac: null, rate }))).tax_group.id;
+  const registration = { scheme: 'regular', gstin: '27AAPFU0939F1ZV', legal_name: 'B Foods', state_code: '27' };
+  await ok(b.owner.put(`/tax-registrations/${inB['tax-registrations']}`, registration));
   const { stations } = await ok(b.owner.get(`/kitchen/stations?branch_id=${b.branchId}`));
   inB['kitchen/stations'] = stations[0].id;
   inB.areas = (await ok(b.owner.post('/areas', { branch_id: b.branchId, name: 'Secret terrace' }))).area.id;
@@ -70,6 +72,14 @@ beforeAll(async () => {
     await db.query('select id from app.print_jobs where restaurant_id = $1', [b.me.restaurant.id])
   ).rows[0].id;
   await ok(b.owner.put(availability, { state: 'sold_out_today' }));
+  // Its bill, with a payment on it.
+  const discount = { kind: 'percent', value: 1000, reason: 'Secret guest' };
+  const preview = await ok(b.owner.post(`/sessions/${inB.sessions}/bill-preview`, { discount }));
+  inB.bills = (
+    await ok(b.owner.post(`/sessions/${inB.sessions}/bills`, { discount, expected_total_paise: preview.total_paise }))
+  ).bills[0].id;
+  const upi = { id: crypto.randomUUID(), method: 'upi', amount_paise: 100, reference: 'B' };
+  await ok(b.owner.post(`/bills/${inB.bills}/payments`, upi));
 
   // B also gets a row in every table the API does not write yet.
   const id = b.me.restaurant.id;
@@ -97,6 +107,59 @@ beforeAll(async () => {
     [id],
   );
   await db.query(`insert into app.platform_usage_daily (restaurant_id, usage_date) values ($1, current_date)`, [id]);
+  inB.shifts = (
+    await db.query(
+      `insert into app.cash_shifts (restaurant_id, branch_id, device_id, opened_by_staff_id, opening_float_paise)
+       values ($1, $2, $3, $4, 0) returning id`,
+      [id, b.branchId, inB.devices, inB.staff],
+    )
+  ).rows[0].id;
+  await db.query(
+    `insert into app.cash_movements (restaurant_id, shift_id, amount_paise, reason, staff_id) values ($1, $2, 100, 'Change', $3)`,
+    [id, inB.shifts, inB.staff],
+  );
+  await db.query(`insert into app.customers (restaurant_id, phone, name) values ($1, '+919800000000', 'B guest')`, [
+    id,
+  ]);
+  await db.query(`insert into app.discounts (restaurant_id, name, kind, value) values ($1, 'Staff', 'percent', 1000)`, [
+    id,
+  ]);
+  await db.query(
+    `insert into app.payment_accounts (restaurant_id, provider, key_id, secret_ciphertext, webhook_secret_ciphertext, webhook_path_token)
+     values ($1, 'razorpay', 'rzp_test_b', decode('00', 'hex'), decode('00', 'hex'), $2)`,
+    [id, crypto.randomUUID()],
+  );
+  await db.query(
+    `insert into app.payment_webhook_events (restaurant_id, payment_account_id, provider_event_id, event_type, payload)
+     select $1, id, 'evt_b', 'payment.captured', '{}' from app.payment_accounts where restaurant_id = $1`,
+    [id],
+  );
+  const series = (
+    await db.query(
+      `insert into app.invoice_series (restaurant_id, tax_registration_id, branch_id, doc_type, prefix, financial_year)
+       values ($1, $2, $3, 'credit_note', 'C1', '2627') returning id`,
+      [id, inB['tax-registrations'], b.branchId],
+    )
+  ).rows[0].id;
+  await db.query(
+    `insert into app.credit_notes (id, restaurant_id, branch_id, bill_id, series_id, doc_seq, doc_number, reason,
+       taxable_paise, tax_paise, total_paise, taxes, business_date, issued_by_staff_id)
+     values (gen_random_uuid(), $1, $2, $3, $4, 1, 'C1/2627/000001', 'Test', 100, 0, 100, '[]', current_date, $5)`,
+    [id, b.branchId, inB.bills, series, inB.staff],
+  );
+  await db.query(
+    `insert into app.credit_note_items (restaurant_id, credit_note_id, bill_item_id, quantity, taxable_paise)
+     select $1, c.id, i.id, 1, 100 from app.credit_notes c join app.bill_items i on i.bill_id = c.bill_id
+     where c.restaurant_id = $1`,
+    [id],
+  );
+  await db.query(
+    `insert into app.refunds (id, restaurant_id, branch_id, payment_id, credit_note_id, amount_paise, method, status,
+       reason, requested_by_staff_id, approved_by_staff_id, idempotency_key, business_date)
+     select gen_random_uuid(), $1, $2, p.id, c.id, 100, 'upi', 'succeeded', 'Test', $3, $3, gen_random_uuid(), current_date
+     from app.payments p, app.credit_notes c where p.restaurant_id = $1 and c.restaurant_id = $1`,
+    [id, b.branchId, inB.staff],
+  );
 });
 afterAll(async () => {
   await db.end();
@@ -216,6 +279,13 @@ describe('restaurant A against the data of B', () => {
       'PUT /v1/branches/:id/kitchen': { one_tap: true },
       'PATCH /v1/printers/:id': { name: 'Taken over' },
       'POST /v1/print-agent/jobs/:id/result': { ok: true },
+      'POST /v1/sessions/:id/bill-preview': {},
+      'POST /v1/sessions/:id/bills': { expected_total_paise: 0 },
+      'POST /v1/sessions/:id/close': { unpaid_reason: 'Taken over' },
+      'POST /v1/bills/:id/void': { reason: 'Taken over' },
+      'POST /v1/bills/:id/payments': { id: crypto.randomUUID(), method: 'upi', amount_paise: 100 },
+      'POST /v1/shifts/:id/movements': { amount_paise: -100, reason: 'Taken over' },
+      'POST /v1/shifts/:id/close': { counted_cash_paise: 0 },
     };
     // A's own print agent, for the agent's endpoints.
     const agent = (await a.enrol('Agent', 'print_agent')).client;
