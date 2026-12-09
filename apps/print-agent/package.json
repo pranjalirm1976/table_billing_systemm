@@ -1,0 +1,13 @@
+{
+  "name": "@pos/print-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Prints kitchen tickets on the restaurant's network printers. Connects out to the API.",
+  "bin": {
+    "pos-print-agent": "src/main.ts"
+  },
+  "dependencies": {
+    "@pos/contracts": "^0.0.0"
+  }
+}

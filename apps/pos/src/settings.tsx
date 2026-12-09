@@ -88,6 +88,8 @@ function Business() {
 }
 
 const KINDS: Record<string, string> = { pos: 'Till', waiter: 'Waiter phone', kds: 'Kitchen screen' };
+// Connected under Settings, Printers, with its own instructions.
+const OTHER_KINDS: Record<string, string> = { print_agent: 'Print agent' };
 
 function Devices() {
   const me = useMe();
@@ -112,7 +114,7 @@ function Devices() {
                   <span>
                     <span className="font-semibold">{device.name}</span>
                     <span className="block text-sm text-quiet">
-                      {KINDS[device.kind] ?? device.kind}, {lastSeen(device.last_seen_at)}
+                      {KINDS[device.kind] ?? OTHER_KINDS[device.kind] ?? device.kind}, {lastSeen(device.last_seen_at)}
                     </span>
                   </span>
                   <Button look="plain" aria-label={`Remove ${device.name}`} onClick={() => setRemoving(device)}>

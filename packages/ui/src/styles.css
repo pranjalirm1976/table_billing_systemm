@@ -20,6 +20,15 @@
   --color-late-soft: #fcebea;
   /* The brown of the mark that Indian law requires for non-vegetarian food. */
   --color-nonveg: #7b3f1d;
+  /* The kitchen screen: dark, so it does not glare beside a stove, and read from two metres. */
+  --color-night: #0e1613;
+  --color-night-card: #18231f;
+  --color-night-line: #2d3b35;
+  --color-night-ink: #eef4f1;
+  --color-night-quiet: #9db0a8;
+  --color-night-go: #3fbf8f;
+  --color-night-wait: #f3b54a;
+  --color-night-late: #ff7b6e;
   --font-sans: "Anek Latin Variable", "Anek Devanagari Variable", system-ui, sans-serif;
   --radius-*: initial;
   --radius-base: 6px;

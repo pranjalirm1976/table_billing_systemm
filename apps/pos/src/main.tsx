@@ -14,9 +14,11 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
+import { KitchenPage } from './kitchen.tsx';
 import { MenuPage } from './menu.tsx';
 import { keepScreens, restoreScreens, startOffline } from './offline.ts';
 import { OrdersPage } from './orders.tsx';
+import { PrinterSettings } from './printers.tsx';
 import { finishLeaving, MeContext } from './session.ts';
 import { SettingsPage } from './settings.tsx';
 import { KitchenSettings } from './settings-kitchen.tsx';
@@ -51,6 +53,7 @@ const router = createRouter({
     page('/', HomePage),
     page('/tables/$id', TablePage),
     page('/orders', OrdersPage),
+    page('/kitchen', KitchenPage),
     page('/menu', MenuPage),
     // Reading spreadsheets needs a lot of code that nobody else has to download.
     page(
@@ -62,6 +65,7 @@ const router = createRouter({
     page('/settings/qr', QrSettings),
     page('/settings/taxes', TaxSettings),
     page('/settings/kitchen', KitchenSettings),
+    page('/settings/printers', PrinterSettings),
     page('/staff', StaffPage),
     page('/history', HistoryPage),
     page('/settings', SettingsPage),

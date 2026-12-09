@@ -4,11 +4,16 @@ import type { Deps } from '../../http/context.ts';
 import { AppError, found, unique } from '../../http/errors.ts';
 import { staffRoute } from '../../http/routes.ts';
 import { requireBranch } from '../../http/session.ts';
+import { kitchenBoardRoutes } from './board.ts';
+
+export { afterCancel, loadTickets, queueJob, sendToKitchen } from './tickets.ts';
 
 const COLUMNS = ['id', 'name', 'late_after_minutes', 'is_default'] as const;
 const NAME_TAKEN = ['kitchen_stations_name_key', 'name', 'There is already a station with this name'] as const;
 
 export function kitchenRoutes(app: FastifyInstance, deps: Deps) {
+  kitchenBoardRoutes(app, deps);
+
   staffRoute(app, deps, {
     method: 'GET',
     url: '/kitchen/stations',

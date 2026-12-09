@@ -7,6 +7,9 @@ import { AppError } from '../../http/errors.ts';
 import { asGuest, staffRoute } from '../../http/routes.ts';
 import { asStaff, requireBranch } from '../../http/session.ts';
 import { EventHub } from './hub.ts';
+
+export type { EventHub };
+
 import { currentSeq, readEvents } from './log.ts';
 
 /** Records a change in the branch's numbered log. The caller's commit also publishes it. */
@@ -21,7 +24,7 @@ export async function emitEvent(
     ${branchId}::uuid, ${type}::text, ${entityId}::uuid, ${visitId}::uuid)`.execute(tx);
 }
 
-export function eventRoutes(app: FastifyInstance, deps: Deps) {
+export function eventRoutes(app: FastifyInstance, deps: Deps): EventHub {
   const hub = new EventHub(deps, app.log);
   app.addHook('onReady', () => hub.start());
   app.addHook('preClose', () => hub.stop());
@@ -82,6 +85,7 @@ export function eventRoutes(app: FastifyInstance, deps: Deps) {
         }),
     });
   });
+  return hub;
 }
 
 /** The browser repeats the last id it saw by itself when it reconnects. */

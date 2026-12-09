@@ -187,7 +187,9 @@ Order labels name every table the party sits at ("1 + 2"). After the visit ends 
 | Table opened by mistake | Close with no orders: session `cancelled`, not counted |
 | Table closed while a QR order still waits | Refused with `ORDERS_WAITING`: accept or reject it first |
 | Waiter's phone loses the connection mid-order | The order waits on the phone and goes when it is back; see 5.10 |
-| Kitchen printer out of paper | Job fails, POS shows a red banner, tickets remain on screen and can be resent to another printer |
+| Kitchen printer out of paper or unplugged | The agent tries once more, then reports the job failed. Kitchen screen and till show a red banner naming the printer and the reason, with "Print again". The ticket stays on the kitchen screen meanwhile |
+| Print agent restarts in the middle of a job | The job has no answer; after 60 seconds it goes out again, marked DUPLICATE |
+| Print agent not running | Slips wait in the queue. Once something waits and no agent has asked for work for 90 seconds, the same banner says so |
 
 ## 5.7 What updates, for whom
 
@@ -195,7 +197,8 @@ Order labels name every table the party sits at ("1 + 2"). After the visit ends 
 |---|---|---|---|---|
 | `order.placed` | Pending list | Sound | – | "Sent" |
 | `order.confirmed` | Running total | Total | New ticket, sound | "Accepted" |
-| `ticket.advanced` | Status | Alert when ready | Moves column | Status |
+| `ticket.changed` | Ready list, sound | Ready list, sound | Card moves on | "Preparing", "Ready, on its way" |
+| `printing.failed` | Red banner | – | Red banner | – |
 | `order.item_cancelled` | Total | Notice | Struck through, sound | Removed |
 | `service.requested` | Badge | Alert | – | "On the way" |
 | `service.resolved` | Badge cleared | – | – | Button back |

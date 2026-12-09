@@ -300,31 +300,9 @@ export function menuRoutes(app: FastifyInstance, deps: Deps) {
     access: 'menu.availability',
     params: availabilityParams,
     body: availabilityBody,
-    handler: async ({ tx, auth, params, body, audit, emit }) => {
-      requireBranch(auth, params.id);
-      const { name } = await lockDish(tx, params.itemId);
-      // "Today" ends when the next business day starts, not at midnight.
-      const nextDay = sql<Date>`(
-        select (app.business_date(now(), b.timezone, b.business_day_start) + 1 + b.business_day_start)
-               at time zone b.timezone
-        from app.branches b where b.id = ${params.id})`;
-      const values = {
-        is_available: body.state === 'available',
-        unavailable_until: body.state === 'sold_out_today' ? nextDay : null,
-      };
-      await tx
-        .insertInto('branch_menu_items')
-        .values({ ...values, restaurant_id: auth.restaurantId, branch_id: params.id, menu_item_id: params.itemId })
-        .onConflict((c) => c.columns(['branch_id', 'menu_item_id']).doUpdateSet(values))
-        .execute();
-      await audit({
-        action: body.state === 'available' ? 'dish.available' : 'dish.sold_out',
-        entity_type: 'menu_item',
-        entity_id: params.itemId,
-        branch_id: params.id,
-        after: { name },
-      });
-      emit(params.id, 'menu.availability_changed', params.itemId);
+    handler: async (ctx) => {
+      requireBranch(ctx.auth, ctx.params.id);
+      await setAvailability(ctx, ctx.params.id, ctx.params.itemId, ctx.body.state);
     },
   });
 
@@ -470,4 +448,35 @@ async function lockGroup(tx: Tx, id: string) {
     .select(['name', 'price_paise'])
     .execute();
   return { ...group, options: options.map(toNumber) };
+}
+
+/** Sold out for today, for good, or back. "Today" ends when the next business day starts. */
+export async function setAvailability(
+  { tx, auth, audit, emit }: Pick<StaffContext, 'tx' | 'auth' | 'audit' | 'emit'>,
+  branchId: string,
+  itemId: string,
+  state: 'available' | 'sold_out_today' | 'sold_out',
+) {
+  const { name } = await lockDish(tx, itemId);
+  const nextDay = sql<Date>`(
+    select (app.business_date(now(), b.timezone, b.business_day_start) + 1 + b.business_day_start)
+           at time zone b.timezone
+    from app.branches b where b.id = ${branchId})`;
+  const values = {
+    is_available: state === 'available',
+    unavailable_until: state === 'sold_out_today' ? nextDay : null,
+  };
+  await tx
+    .insertInto('branch_menu_items')
+    .values({ ...values, restaurant_id: auth.restaurantId, branch_id: branchId, menu_item_id: itemId })
+    .onConflict((c) => c.columns(['branch_id', 'menu_item_id']).doUpdateSet(values))
+    .execute();
+  await audit({
+    action: state === 'available' ? 'dish.available' : 'dish.sold_out',
+    entity_type: 'menu_item',
+    entity_id: itemId,
+    branch_id: branchId,
+    after: { name },
+  });
+  emit(branchId, 'menu.availability_changed', itemId);
 }

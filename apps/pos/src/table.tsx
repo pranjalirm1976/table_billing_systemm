@@ -23,7 +23,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useFloor, useMenu, usePopular, useRefresh, useVisitOrders } from './data.ts';
 import { type DraftLine, useDraft } from './draft.ts';
 import { elapsed, useNow } from './now.ts';
-import { Decide, DoneButton, orderStatus, SERVICE_LABELS } from './orders.tsx';
+import { Decide, DoneButton, orderStatus, PREP_LABELS, SERVICE_LABELS } from './orders.tsx';
 import { type SendResult, sendOrder } from './outbox.ts';
 import { Quantity } from './quantity.tsx';
 import { useCan, useMe } from './session.ts';
@@ -720,6 +720,13 @@ function PartyOrders({ visitId, total }: { visitId: string; total: number }) {
                 <div className="flex items-start justify-between gap-3">
                   <ItemText item={item} />
                   <span className="flex items-center gap-2">
+                    {order.status === 'confirmed' && item.quantity > 0 && PREP_LABELS[item.status] && (
+                      <span
+                        className={`text-sm ${item.status === 'ready' ? 'font-semibold text-brand' : 'text-quiet'}`}
+                      >
+                        {PREP_LABELS[item.status]}
+                      </span>
+                    )}
                     <span className="tabular-nums">{formatRupees(item.total_paise)}</span>
                     {mayCancel && order.status === 'confirmed' && item.quantity > 0 && (
                       <Button

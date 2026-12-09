@@ -58,6 +58,17 @@ beforeAll(async () => {
     await db.query('select id from app.order_items where restaurant_id = $1 limit 1', [b.me.restaurant.id])
   ).rows[0].id;
   inB['service-requests'] = (await ok(b.owner.get(`/branches/${b.branchId}/orders`))).requests[0].id;
+  // Its kitchen prints: a printer, an accepted order, a ticket and a job.
+  const printer = { branch_id: b.branchId, name: 'Secret printer', address: '10.0.0.9', paper_mm: 80 };
+  inB.printers = (await ok(b.owner.post('/printers', { ...printer, station_id: inB['kitchen/stations'] }))).id;
+  await ok(b.owner.post('/orders/approve', { order_ids: [inB.orders] }));
+  inB['kitchen/tickets'] = (
+    await db.query('select id from app.kitchen_tickets where restaurant_id = $1', [b.me.restaurant.id])
+  ).rows[0].id;
+  inB['kitchen/order-items'] = inB['order-items'] ?? '';
+  inB['print-agent/jobs'] = (
+    await db.query('select id from app.print_jobs where restaurant_id = $1', [b.me.restaurant.id])
+  ).rows[0].id;
   await ok(b.owner.put(availability, { state: 'sold_out_today' }));
 
   // B also gets a row in every table the API does not write yet.
@@ -199,7 +210,15 @@ describe('restaurant A against the data of B', () => {
       'POST /v1/sessions/:id/transfer': { from_table_id: null, to_table_id: crypto.randomUUID() },
       'POST /v1/sessions/:id/merge': { table_id: crypto.randomUUID(), session_id: null },
       'POST /v1/sessions/:id/release': { table_id: crypto.randomUUID() },
+      'POST /v1/kitchen/tickets/:id/advance': { to: 'ready' },
+      'POST /v1/kitchen/tickets/:id/serve': {},
+      'POST /v1/kitchen/order-items/:id/cannot-make': { sold_out: true },
+      'PUT /v1/branches/:id/kitchen': { one_tap: true },
+      'PATCH /v1/printers/:id': { name: 'Taken over' },
+      'POST /v1/print-agent/jobs/:id/result': { ok: true },
     };
+    // A's own print agent, for the agent's endpoints.
+    const agent = (await a.enrol('Agent', 'print_agent')).client;
     // Taken from the running app, so a new endpoint is covered (or fails here) by itself.
     const targets = server.routes.filter(
       (r) => r.url.includes('/:') && r.method !== 'HEAD' && !r.access.startsWith('platform') && r.access !== 'public',
@@ -213,7 +232,8 @@ describe('restaurant A against the data of B', () => {
           .replace('/v1', '')
           .replace(':id', id)
           .replace(':itemId', inB['menu/items'] ?? '') + (url.endsWith('/changes') ? '?after=0' : '');
-      const response = await a.owner.send(method, path, bodies[`${method} ${url}`]);
+      const caller = url.startsWith('/v1/print-agent/') ? agent : a.owner;
+      const response = await caller.send(method, path, bodies[`${method} ${url}`]);
       expect(response.status, `${method} ${url}`).toBe(404);
     }
     expect((await ok(b.owner.get('/auth/me'))).branches[0].name).toBe('Main');
@@ -222,6 +242,10 @@ describe('restaurant A against the data of B', () => {
       await ok(b.owner.get(`/branches/${b.branchId}/floor`)),
     ]);
     expect(theirs).not.toContain('Taken over');
+    // Nor does A's agent get B's tickets to print.
+    expect((await ok(agent.get('/print-agent/jobs'))).jobs).toEqual([]);
+    const job = await db.query('select status from app.print_jobs where id = $1', [inB['print-agent/jobs']]);
+    expect(job.rows[0].status).toBe('queued');
     expect(theirs).toContain('Secret dish');
   });
 
@@ -242,6 +266,15 @@ describe('restaurant A against the data of B', () => {
       a.owner.get(`/menu?branch_id=${b.branchId}`),
       a.owner.post('/orders/approve', { order_ids: [inB.orders] }),
       a.owner.get(`/kitchen/stations?branch_id=${b.branchId}`),
+      a.owner.get(`/kitchen/tickets?branch_id=${b.branchId}`),
+      a.owner.get(`/printers?branch_id=${b.branchId}`),
+      a.owner.post('/printers', {
+        branch_id: a.branchId,
+        name: 'X',
+        address: '10.0.0.1',
+        paper_mm: 80,
+        station_id: inB['kitchen/stations'],
+      }),
     ];
     const statuses = (await Promise.all(attempts)).map((r) => r.status);
     expect(statuses).toEqual(attempts.map(() => 404));

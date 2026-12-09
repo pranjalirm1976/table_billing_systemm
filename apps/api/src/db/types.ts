@@ -88,6 +88,7 @@ export interface Branches {
   fssai_number: string | null;
   id: Generated<string>;
   is_active: Generated<boolean>;
+  kitchen_one_tap: Generated<boolean>;
   name: string;
   phone: string | null;
   qr_approval_mode: Generated<QrApprovalMode>;
@@ -226,6 +227,24 @@ export interface KitchenStations {
   updated_at: Generated<Timestamp>;
 }
 
+export interface KitchenTickets {
+  accepted_at: Timestamp | null;
+  branch_id: string;
+  business_date: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  order_id: string;
+  preparing_at: Timestamp | null;
+  ready_at: Timestamp | null;
+  restaurant_id: string;
+  served_at: Timestamp | null;
+  station_id: string;
+  status: Generated<PrepStatus>;
+  ticket_no: number;
+  undo: Json | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface MenuCategories {
   created_at: Generated<Timestamp>;
   deleted_at: Timestamp | null;
@@ -330,6 +349,7 @@ export interface OrderItems {
   quantity: number;
   restaurant_id: string;
   tax_group_id: string | null;
+  ticket_id: string | null;
   unit_price_paise: Int8;
   updated_at: Generated<Timestamp>;
   variant_id: string;
@@ -404,6 +424,37 @@ export interface PlatformUsageDaily {
   qr_orders_count: Generated<number>;
   restaurant_id: string;
   usage_date: string;
+}
+
+export interface Printers {
+  address: string;
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  name: string;
+  paper_mm: Generated<number>;
+  restaurant_id: string;
+  station_id: string | null;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface PrintJobs {
+  attempts: Generated<number>;
+  branch_id: string;
+  copy_no: Generated<number>;
+  created_at: Generated<Timestamp>;
+  entity_id: string;
+  id: Generated<string>;
+  kind: string;
+  last_error: string | null;
+  payload: Json;
+  printed_at: Timestamp | null;
+  printer_id: string;
+  restaurant_id: string;
+  sent_at: Timestamp | null;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface QrCodes {
@@ -659,6 +710,7 @@ export interface DB {
   idempotency_keys: IdempotencyKeys;
   item_variants: ItemVariants;
   kitchen_stations: KitchenStations;
+  kitchen_tickets: KitchenTickets;
   menu_categories: MenuCategories;
   menu_item_modifier_groups: MenuItemModifierGroups;
   menu_items: MenuItems;
@@ -674,6 +726,8 @@ export interface DB {
   platform_admins: PlatformAdmins;
   platform_sessions: PlatformSessions;
   platform_usage_daily: PlatformUsageDaily;
+  print_jobs: PrintJobs;
+  printers: Printers;
   qr_codes: QrCodes;
   restaurants: Restaurants;
   role_permissions: RolePermissions;

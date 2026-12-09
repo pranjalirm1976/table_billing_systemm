@@ -1,14 +1,18 @@
 import { Button, formatDate, Notice, RequestError } from '@pos/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, Outlet, useNavigate } from '@tanstack/react-router';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { createContext, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useAlarm } from './alarm.ts';
 import { useInbox } from './data.ts';
 import { useHeartbeat, useIdleLock, useLive } from './live.ts';
 import { forgetScreens } from './offline.ts';
 import { AlarmContext } from './orders.tsx';
 import { type Outgoing, outbox, useOutbox, useOutboxSender } from './outbox.ts';
+import { PrintProblems } from './printers.tsx';
 import { leave as endSession, useCan, useMe } from './session.ts';
+
+/** For screens that draw their own frame, like the kitchen's. */
+export const ShellContext = createContext<{ live: boolean; leave: () => void } | null>(null);
 
 export function Shell() {
   const me = useMe();
@@ -26,30 +30,42 @@ export function Shell() {
   }, [client]);
   useHeartbeat(onDevice);
   // Unlocking needs the server: without a connection the waiter would be locked out.
-  useIdleLock(onDevice && live, leave);
+  // A kitchen screen hangs on the wall all evening and is never locked by itself.
+  useIdleLock(onDevice && live && me.device?.kind !== 'kds', leave);
   useOutboxSender(client, live);
   const outgoing = useOutbox();
   const offline = useLongerThan(!live, 4_000);
 
   const accepts = can('orders.approve');
   const inbox = useInbox(accepts);
-  const waiting = (inbox.data?.waiting.length ?? 0) + (inbox.data?.requests.length ?? 0);
+  // Cooked food that gets cold also waits for a person.
+  const waiting =
+    (inbox.data?.waiting.length ?? 0) + (inbox.data?.requests.length ?? 0) + (inbox.data?.ready.length ?? 0);
   // An owner who looks in from home should not be called to the table.
   const alarm = useAlarm(waiting, accepts && onDevice);
   useEffect(() => {
     document.title = `${waiting ? `(${waiting}) ` : ''}${me.restaurant.name}`;
   }, [waiting, me.restaurant.name]);
 
+  const fullScreen = useRouterState({ select: (state) => state.location.pathname.startsWith('/kitchen') });
   const links = [
-    { to: '/', label: can('tables.operate') ? 'Floor' : 'Sold out', show: true },
+    { to: '/', label: 'Floor', show: can('tables.operate') },
     { to: '/orders', label: 'Orders', show: accepts, count: waiting },
+    { to: '/kitchen', label: 'Kitchen', show: can('kitchen.update') },
     { to: '/menu', label: 'Menu', show: can('menu.manage') },
-    { to: '/sold-out', label: 'Sold out', show: can('menu.availability') && can('tables.operate') },
+    { to: '/sold-out', label: 'Sold out', show: can('menu.availability') },
     { to: '/staff', label: 'Staff', show: can('staff.manage') },
     { to: '/history', label: 'History', show: can('reports.view') },
     { to: '/settings', label: 'Settings', show: true },
   ].filter((l) => l.show);
 
+  if (fullScreen) {
+    return (
+      <ShellContext value={{ live, leave }}>
+        <Outlet />
+      </ShellContext>
+    );
+  }
   return (
     <div className="min-h-dvh print:block md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
       <header className="flex flex-col print:hidden border-line bg-white md:sticky md:top-0 md:h-dvh md:border-r">
@@ -105,6 +121,9 @@ export function Shell() {
           </div>
         )}
         <OutboxNotices entries={outgoing} />
+        <div className="mb-4 empty:hidden">
+          <PrintProblems />
+        </div>
         {can('subscription.manage') && <RenewalReminder />}
         {alarm.blocked && (
           <div className="mb-6 print:hidden">
@@ -112,7 +131,9 @@ export function Shell() {
           </div>
         )}
         <AlarmContext value={alarm}>
-          <Outlet />
+          <ShellContext value={{ live, leave }}>
+            <Outlet />
+          </ShellContext>
         </AlarmContext>
       </main>
     </div>

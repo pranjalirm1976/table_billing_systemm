@@ -171,6 +171,9 @@ test('a menu comes from a spreadsheet, and a seated table shows everywhere', asy
 
   // ── The kitchen has run out of something ──
   await menuLink.click();
+  // The cook opens on the kitchen screen; what ran out is one tap away.
+  await expect(cook.getByText('Nothing to cook.', { exact: false })).toBeVisible();
+  await cook.getByRole('link', { name: 'Sold out', exact: true }).click();
   await cook.getByRole('searchbox').fill('tikka');
   await picture(cook, '36-phone-sold-out');
   await cook.getByRole('button', { name: 'Paneer Tikka: sold out today' }).click();

@@ -16,6 +16,7 @@ import { kitchenRoutes } from './modules/kitchen/index.ts';
 import { menuRoutes } from './modules/menu/index.ts';
 import { orderRoutes } from './modules/orders/index.ts';
 import { platformRoutes } from './modules/platform/index.ts';
+import { printingRoutes } from './modules/printing/index.ts';
 import { taxRoutes } from './modules/tax/index.ts';
 import { tenancyRoutes } from './modules/tenancy/index.ts';
 
@@ -97,7 +98,7 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
       orderRoutes(v1, deps);
       guestRoutes(v1, deps);
       auditRoutes(v1, deps);
-      eventRoutes(v1, deps);
+      printingRoutes(v1, deps, eventRoutes(v1, deps));
       platformRoutes(v1, deps);
     },
     { prefix: '/v1' },

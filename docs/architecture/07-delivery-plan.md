@@ -182,6 +182,21 @@ State on 9 December 2026:
 
 A known limit: if power fails between printing and confirming, a job may print twice. It is then marked DUPLICATE, because a repeated ticket is better than a missing one.
 
+State on 9 December 2026:
+
+| Part | State |
+|---|---|
+| Tickets and stations | Done. Confirmed orders split into one ticket per station, numbered per day; status on each dish, the ticket shows its slowest. Guests' orders reach the kitchen only once accepted |
+| Kitchen screen | Done. Dark, 64 px and larger targets, station tabs remembered on the tablet, oldest first, minutes and "Late" from the station's limit, Start then Ready or one tap, undo for 60 seconds, one dish ready, "Cannot make" with sold out for today, print again, "To make now" totals, sound for new tickets after one tap. Kitchen screens are not locked when idle |
+| Ready alerts | Done. "Ready in the kitchen" on the floor and the orders page, counted in the badge and rung like a waiting order, "Served" in one tap. Dish status on the table screen and the guest's phone. Late tickets turn red but do not ring |
+| Print queue and agent protocol | Done. Long polling, one agent per job, results only from the agent that holds it, DUPLICATE after 60 seconds without an answer and on every copy, cancellation slips only where a slip was printed. A print agent's key opens nothing but the queue |
+| Print agent | Done as a Node program (`apps/print-agent`): ESC/POS for 58 and 80 mm, paper sensor, a second try, back-off while the API is away. **Open:** a Windows service and installer |
+| Printer setup, test print, failed-print banner | Done, with "Print again" on the kitchen screen and the till |
+| Printer unplugged, out of paper, agent restarted mid-job | Done, automated against a pretend printer on port 9100, also in the browser test with a real agent |
+| 100 orders print exactly once on the right printer | Done against pretend printers on two stations. **Open:** the two real printers (58 and 80 mm) |
+| 8 hours of continuous display | **Open.** Needs a tablet left running; the screen refreshes from events and every 60 seconds |
+| Pilot kitchen, one evening beside its old system | **Open.** Needs the restaurant |
+
 ### Phase 6: Billing, GST, payments (6 weeks)
 
 | | |

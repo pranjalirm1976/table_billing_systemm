@@ -7,6 +7,7 @@ import { AppError } from '../../http/errors.ts';
 import type { GuestAuth } from '../../http/routes.ts';
 import { sha256 } from '../../http/secrets.ts';
 import { openVisit } from '../floor/index.ts';
+import { sendToKitchen } from '../kitchen/index.ts';
 
 type Cart = z.output<typeof guestOrderBody>;
 type Branch = {
@@ -96,6 +97,7 @@ export async function placeGuestOrder(
     cart_hash: hash,
     decided_at: status === 'confirmed' ? sql<Date>`now()` : null,
   });
+  if (status === 'confirmed') await sendToKitchen(tx, [order.id]);
   return {
     id: order.id,
     visitId: visit.id,

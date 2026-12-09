@@ -1,5 +1,5 @@
 // Orders waiting for a person, calls for a waiter, and the day's orders.
-import type { OrderHistory, QrOrdering, ServiceKind, StaffOrder } from '@pos/contracts';
+import type { OrderHistory, PrepStatus, QrOrdering, ServiceKind, StaffOrder } from '@pos/contracts';
 import { api, Button, Dialog, Field, FoodMark, Form, formatClock, formatRupees, Notice, useAction } from '@pos/ui';
 import { Link } from '@tanstack/react-router';
 import { createContext, type ReactNode, useContext, useState } from 'react';
@@ -71,6 +71,69 @@ export function DoneButton({ id, label, className }: { id: string; label: string
     </>
   );
 }
+
+/** Cooked food, waiting to be carried to its table. One tap once it is on the table. */
+export function ReadyList() {
+  const can = useCan();
+  const query = useInbox(can('orders.approve'));
+  const now = useNow();
+  const ready = query.data?.ready ?? [];
+  if (!ready.length) return null;
+  return (
+    <section className="mb-6 grid gap-2">
+      <h2 className="font-semibold">Ready in the kitchen</h2>
+      <ul className="grid gap-2">
+        {ready.map((ticket) => (
+          <li
+            key={ticket.id}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-base border border-brand bg-brand-soft py-2 pr-2 pl-4"
+          >
+            <span className="min-w-0">
+              <strong className="text-lg">Table {ticket.table}</strong>{' '}
+              <span className="text-quiet">
+                ready <Ago since={ticket.ready_at} now={now} />
+              </span>
+              <span className="block">{ticket.items.map((item) => `${item.quantity} × ${item.name}`).join(', ')}</span>
+            </span>
+            {can('orders.serve') && <ServedButton id={ticket.id} table={ticket.table} />}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ServedButton({ id, table }: { id: string; table: string }) {
+  const refresh = useRefresh('orders', 'visit', 'kitchen');
+  const { run, busy, error } = useAction();
+  return (
+    <>
+      <Button
+        disabled={busy}
+        aria-label={`Served at table ${table}`}
+        onClick={() =>
+          run(async () => {
+            try {
+              await api.post(`/kitchen/tickets/${id}/serve`, {});
+            } finally {
+              await refresh(); // also when a colleague carried it already
+            }
+          })
+        }
+      >
+        Served
+      </Button>
+      {error}
+    </>
+  );
+}
+
+/** How far the kitchen is. Nothing before it starts: "sent" is already said by the order. */
+export const PREP_LABELS: Partial<Record<PrepStatus, string>> = {
+  preparing: 'Cooking',
+  ready: 'Ready',
+  served: 'Served',
+};
 
 const REASONS = ['A dish has run out', 'The kitchen is closed', 'We found nobody at this table'];
 
@@ -168,8 +231,8 @@ export function OrdersPage() {
   const can = useCan();
   const qr = useQrOrdering();
   if (!query.data) return <Loading query={query} />;
-  const { waiting, requests } = query.data;
-  const nothing = !waiting.length && !requests.length;
+  const { waiting, requests, ready } = query.data;
+  const nothing = !waiting.length && !requests.length && !ready.length;
   return (
     <>
       <PageTitle title="Orders" action={<SoundSwitch />} />
@@ -194,6 +257,7 @@ export function OrdersPage() {
           ))}
         </ul>
       )}
+      <ReadyList />
       {waiting.length > 0 && (
         <ul className="grid items-start gap-4 lg:grid-cols-2">
           {waiting.map((order) => (
