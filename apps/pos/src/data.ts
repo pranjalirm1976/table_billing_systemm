@@ -1,5 +1,5 @@
 // What several screens load. Live events name these keys, see live.ts.
-import type { Floor, Menu, Station, TaxGroup } from '@pos/contracts';
+import type { Floor, Inbox, Menu, QrOrdering, StaffOrder, Station, TaxGroup } from '@pos/contracts';
 import { api } from '@pos/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCan, useMe } from './session.ts';
@@ -16,6 +16,33 @@ export function useMenu() {
 export function useFloor() {
   const branchId = useBranchId();
   return useQuery({ queryKey: ['floor'], queryFn: () => api.get<Floor>(`/branches/${branchId}/floor`) });
+}
+
+export function useInbox(enabled = true) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['orders'],
+    enabled,
+    queryFn: () => api.get<Inbox>(`/branches/${branchId}/orders`),
+  });
+}
+
+export function useVisitOrders(visitId: string) {
+  return useQuery({
+    queryKey: ['visit', visitId],
+    queryFn: async () => (await api.get<{ orders: StaffOrder[] }>(`/sessions/${visitId}`)).orders,
+  });
+}
+
+export function useQrOrdering() {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['qr'],
+    queryFn: () => api.get<QrOrdering>(`/branches/${branchId}/qr-ordering`),
+    // A till that loses its connection, or a pause that ends, makes no event.
+    staleTime: 0,
+    refetchInterval: 20_000,
+  });
 }
 
 export function useStations() {

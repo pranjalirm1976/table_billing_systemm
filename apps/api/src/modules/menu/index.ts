@@ -26,7 +26,9 @@ import { isOwnImage, storeDishImage } from './images.ts';
 import { loadMenu } from './read.ts';
 import { changedMeanwhile, importDishes, prices, replacePriced, saveDish, setStation } from './write.ts';
 
+export { guestMenu } from './guest.ts';
 export { type ImageStore, s3Images } from './images.ts';
+export { loadMenu } from './read.ts';
 
 const UPLOAD_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const CATEGORY_TAKEN = ['menu_categories_name_key', 'name', 'There is already a category with this name'] as const;

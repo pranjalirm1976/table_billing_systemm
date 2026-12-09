@@ -8,6 +8,8 @@ import { BATCH, readEvents } from './log.ts';
 type Subscriber = {
   branchId: string;
   restaurantId: string;
+  /** A guest's phone: only events of this visit. Null: staff, all events. */
+  visitId: string | null;
   /** Last event this client has been sent. */
   seq: number;
   stream: ServerResponse;
@@ -91,10 +93,16 @@ export class EventHub {
       const restaurantId = subscribers[0]?.restaurantId;
       if (!restaurantId) continue;
       const batch = await withTenant(this.#deps.db, restaurantId, (tx) => readEvents(tx, branchId, after));
-      const message = batch.reset
-        ? `id: ${batch.last_seq}\nevent: reset\ndata: {"seq":${batch.last_seq}}\n\n`
-        : batch.events.map((e) => `id: ${e.seq}\nevent: change\ndata: ${JSON.stringify(e)}\n\n`).join('');
+      const lines = batch.events.map(({ table_session_id, ...event }) => ({
+        visitId: table_session_id,
+        text: `id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`,
+      }));
+      const reset = `id: ${batch.last_seq}\nevent: reset\ndata: {"seq":${batch.last_seq}}\n\n`;
+      const all = lines.map((line) => line.text).join('');
       for (const subscriber of subscribers) {
+        const { visitId } = subscriber;
+        const own = visitId ? lines.filter((line) => line.visitId === visitId).map((line) => line.text) : null;
+        const message = batch.reset ? reset : (own?.join('') ?? all);
         if (message) subscriber.stream.write(message);
         subscriber.seq = batch.last_seq;
       }

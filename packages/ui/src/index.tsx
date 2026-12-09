@@ -10,7 +10,8 @@ import {
 } from 'react';
 import { RequestError } from './api.ts';
 
-export { api, apiUrl, RequestError } from './api.ts';
+export { api, apiUrl, newKey, RequestError } from './api.ts';
+export { FOOD_LABELS, FoodMark } from './food-mark.tsx';
 export { TwoStepSetup } from './two-step.tsx';
 
 const BUTTON = {
@@ -281,6 +282,8 @@ export const formatDate = (iso: string) =>
   new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 export const formatTime = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+export const formatClock = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 export const formatRupees = (paise: number) =>
   (paise / 100).toLocaleString('en-IN', {
     style: 'currency',

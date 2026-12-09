@@ -58,7 +58,8 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 |---|---|---|
 | GET, PATCH | `/restaurant` | `settings.manage` to change |
 | GET, POST, PATCH | `/branches`, `/branches/{id}` | `settings.manage` |
-| PUT | `/branches/{id}/qr-ordering` | `tables.manage`; on, off or pause |
+| GET | `/branches/{id}/qr-ordering` | Any staff; whether guests can order now, and why not. With `tables.manage` also every code |
+| PUT | `/branches/{id}/qr-ordering` | `tables.manage`; on, off, pause, who accepts, value cap |
 | GET, PUT | `/tax-registrations[/{id}]` | `settings.manage` |
 | GET, POST, PATCH | `/tax-groups[/{id}]` | `settings.manage`; reading needs `menu.manage` |
 | POST | `/tax-groups/{id}/rates` | `settings.manage`; a new dated rate, from tomorrow at the earliest |
@@ -89,12 +90,11 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | PUT | `/tables/{id}/manual-status` | `tables.operate` |
 | POST | `/tables/{id}/sessions` | `tables.operate`; seat a party |
 | PATCH | `/sessions/{id}` | `tables.operate`; number of guests |
-| GET | `/sessions/{id}` | Any staff; orders, running bill, guests, requests |
+| GET | `/sessions/{id}` | Any staff; its orders. Total, guests and requests are part of the floor |
 | POST | `/sessions/{id}/transfer` | `tables.operate` |
 | POST | `/sessions/{id}/merge` | `tables.operate` |
-| POST | `/sessions/{id}/close` | `tables.operate`; refused while money is due, unless a manager marks it unpaid with a reason |
+| POST | `/sessions/{id}/close` | `tables.operate`; refused while orders wait for an answer. From Phase 6 also while money is due, unless a manager marks it unpaid with a reason |
 | POST | `/tables/{id}/qr-code/rotate` | `tables.manage` |
-| GET | `/branches/{id}/qr-codes.pdf` | `tables.manage`; printable sheet |
 | POST | `/service-requests/{id}/resolve` | `tables.operate` |
 
 ### Orders and kitchen
@@ -102,9 +102,11 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | Method | Path | Permission |
 |---|---|---|
 | POST | `/orders` | `orders.create` |
+| GET | `/branches/{id}/orders` | Any staff; waiting orders and calls, and the latest 50 of today |
 | GET | `/orders?status=&date=&table=` | Any staff |
 | GET | `/orders/{id}` | Any staff |
-| POST | `/orders/{id}/approve` · `/orders/{id}/reject` | `orders.approve` |
+| POST | `/orders/approve` | `orders.approve`; the ids that were on the screen, so one that arrived a moment ago is not accepted unseen |
+| POST | `/orders/{id}/reject` | `orders.approve`; with a reason, which the guest sees |
 | POST | `/orders/{id}/cancel` | `orders.cancel_new` or `orders.cancel_any` |
 | POST | `/order-items/{id}/cancel` | Same; quantity and reason |
 | GET | `/kitchen/tickets?station_id=` | `kitchen.update` |
@@ -138,8 +140,8 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/public/qr/{token}/join` | Identifies restaurant and table, sets the guest cookie |
-| GET | `/public/menu` | Cached at the edge for 30 seconds |
+| POST | `/public/qr/{token}/join` | Sets the guest cookie and answers with the menu and the table, so the first screen needs one request |
+| GET | `/public/menu` | Refreshed every minute while the page is visible. Answers "unchanged" without a body |
 | GET | `/public/session` | This visit's orders, statuses and running total |
 | POST | `/public/orders` | Place an order |
 | POST | `/public/service-requests` | Call waiter, request bill |
@@ -152,7 +154,7 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 |---|---|---|
 | GET | `/branches/{id}/events` | Staff; event stream |
 | GET | `/branches/{id}/changes?after={seq}` | Staff; catch-up after a break |
-| POST | `/device/heartbeat` | Enrolled device, every 20 seconds |
+| POST | `/device/heartbeat` | Enrolled device, every 20 seconds. Answers how many orders and calls wait, so a locked till still rings |
 | GET | `/print-agent/jobs` · POST `/print-agent/jobs/{id}/result` | Print agent |
 | GET | `/dashboard` | `dashboard.view` |
 | GET | `/reports/{sales,items,hours,tables,staff,payments,discounts,sources,gst,leakage}` | `reports.view`; `?from=&to=&format=csv` |
@@ -169,44 +171,44 @@ Cookie: guest=...
 ```
 ```json
 {
-  "id": "0193f0c2-7a10-7c3e-9d55-1f0e8a2b4c61",
-  "client_request_id": "0193f0c2-7a0f-7b12-8e21-6d1c9f3a5b70",
+  "client_request_id": "0193f0c2-7a0f-4b12-8e21-6d1c9f3a5b70",
   "items": [
     {
-      "id": "0193f0c2-7a11-7d90-a3f4-2b6c8d0e1f52",
       "variant_id": "0193e001-...",
       "quantity": 1,
-      "modifier_option_ids": ["0193e002-..."],
+      "option_ids": ["0193e002-..."],
       "instructions": "Less spicy"
     }
   ],
-  "expected_items_total_paise": 28000,
+  "expected_total_paise": 28000,
   "confirm_repeat": false
 }
 ```
-`201 Created`, or `200 OK` with the same body if this was a retry:
+`200 OK`. A retry with the same key gets the first order again:
 ```json
 {
-  "order": {
-    "id": "0193f0c2-7a10-7c3e-9d55-1f0e8a2b4c61",
-    "order_no": 47,
-    "status": "pending_approval",
-    "items_total_paise": 28000
-  },
-  "table": { "label": "3" }
+  "order_id": "0193f0c2-...",
+  "visit": {
+    "table": "3",
+    "status": "open",
+    "total_paise": 0,
+    "orders": [{ "order_no": 47, "status": "pending_approval", "total_paise": 28000, "mine": true, "items": [] }]
+  }
 }
 ```
 
-The client never sends a price that is used. `expected_items_total_paise` only detects that the menu changed while the guest was choosing.
+The client never sends a price that is used. `expected_total_paise` only detects that the menu changed while the guest was choosing.
 
 | Error | When |
 |---|---|
 | 409 `PRICE_CHANGED` | New total is in `details`; the guest confirms |
 | 409 `ITEM_UNAVAILABLE` | Names the dishes; the rest of the cart stays |
+| 409 `CHOICES_CHANGED` | A choice was removed or became required; the dish must be added again |
 | 409 `POSSIBLE_REPEAT` | Same cart from this phone within 60 seconds; resend with `confirm_repeat: true` |
 | 409 `SESSION_CLOSED` | The visit ended; scan again |
 | 409 `BILL_IN_PROGRESS` | Bill printed; ask staff |
-| 503 `QR_ORDERING_PAUSED` | Turned off, or the restaurant's devices are offline |
+| 409 `ORDERING_CLOSED` | Turned off, paused, not in the plan, or no till or waiter phone was connected in the last 60 seconds |
+| 429 `TOO_MANY_ORDERS` | More than 5 orders from a phone or 20 from a table in 10 minutes |
 
 ### Issue a bill with a discount
 
@@ -341,7 +343,7 @@ One extra rule: a manager cannot give anyone a role with more rights than their 
 | Leaked database backup | Gateway secrets encrypted with a key held outside the database |
 | Your support staff browsing | No grants by default; owner permits it for up to 24 hours; audited |
 
-**Rate limits** (starting values): QR join 30 per minute per address, because one restaurant's Wi-Fi shares an address. Guest orders 5 per 10 minutes per phone and 20 per 10 minutes per table. PIN 5 tries then 5 minutes locked. Login 10 per hour per account.
+**Rate limits** (starting values): QR join 60 per minute per address, because one restaurant's Wi-Fi shares an address. Guest orders 5 per 10 minutes per phone and 20 per 10 minutes per table. PIN 5 tries then 5 minutes locked. Login 10 per hour per account.
 
 ## 4.7 Payments
 

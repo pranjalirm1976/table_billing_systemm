@@ -1,8 +1,11 @@
 import { Button, formatDate, Notice, RequestError } from '@pos/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Outlet } from '@tanstack/react-router';
-import { type ReactNode, useCallback } from 'react';
+import { type ReactNode, useCallback, useEffect } from 'react';
+import { useAlarm } from './alarm.ts';
+import { useInbox } from './data.ts';
 import { useHeartbeat, useIdleLock, useLive } from './live.ts';
+import { AlarmContext } from './orders.tsx';
 import { leave as endSession, useCan, useMe } from './session.ts';
 
 export function Shell() {
@@ -21,8 +24,18 @@ export function Shell() {
   useHeartbeat(onDevice);
   useIdleLock(onDevice, leave);
 
+  const accepts = can('orders.approve');
+  const inbox = useInbox(accepts);
+  const waiting = (inbox.data?.waiting.length ?? 0) + (inbox.data?.requests.length ?? 0);
+  // An owner who looks in from home should not be called to the table.
+  const alarm = useAlarm(waiting, accepts && onDevice);
+  useEffect(() => {
+    document.title = `${waiting ? `(${waiting}) ` : ''}${me.restaurant.name}`;
+  }, [waiting, me.restaurant.name]);
+
   const links = [
     { to: '/', label: can('tables.operate') ? 'Floor' : 'Sold out', show: true },
+    { to: '/orders', label: 'Orders', show: accepts, count: waiting },
     { to: '/menu', label: 'Menu', show: can('menu.manage') },
     { to: '/sold-out', label: 'Sold out', show: can('menu.availability') && can('tables.operate') },
     { to: '/staff', label: 'Staff', show: can('staff.manage') },
@@ -31,8 +44,8 @@ export function Shell() {
   ].filter((l) => l.show);
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
-      <header className="flex flex-col border-line bg-white md:sticky md:top-0 md:h-dvh md:border-r">
+    <div className="min-h-dvh print:block md:grid md:grid-cols-[13rem_minmax(0,1fr)]">
+      <header className="flex flex-col print:hidden border-line bg-white md:sticky md:top-0 md:h-dvh md:border-r">
         <div className="flex items-center justify-between gap-3 px-4 py-3 md:block md:px-5 md:py-5">
           <p className="truncate text-lg font-semibold">{me.restaurant.name}</p>
           <p
@@ -53,6 +66,12 @@ export function Shell() {
               activeProps={{ className: '!border-brand text-brand bg-brand-soft' }}
             >
               {link.label}
+              {Boolean(link.count) && (
+                <span className="ml-2 min-w-6 rounded-base bg-wait px-1.5 text-center text-white tabular-nums">
+                  {link.count}
+                  <span className="sr-only"> waiting</span>
+                </span>
+              )}
             </Link>
           ))}
           <button
@@ -69,9 +88,16 @@ export function Shell() {
           {me.staff.role_name}
         </p>
       </header>
-      <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8">
+      <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 print:max-w-none print:p-0">
         {can('subscription.manage') && <RenewalReminder />}
-        <Outlet />
+        {alarm.blocked && (
+          <div className="mb-6 print:hidden">
+            <Notice tone="wait">The sound for new orders is off. Tap anywhere to turn it on.</Notice>
+          </div>
+        )}
+        <AlarmContext value={alarm}>
+          <Outlet />
+        </AlarmContext>
       </main>
     </div>
   );
@@ -90,7 +116,7 @@ function RenewalReminder() {
           ? `Your ${subscription.status === 'trialing' ? 'trial' : 'plan'} ends on ${formatDate(subscription.current_period_end)}.`
           : '';
   return text ? (
-    <div className="mb-6">
+    <div className="mb-6 print:hidden">
       <Notice tone="wait">{text}</Notice>
     </div>
   ) : null;

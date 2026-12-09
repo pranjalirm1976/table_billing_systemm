@@ -20,7 +20,7 @@
 │  │     ├─ server.ts
 │  │     └─ worker.ts
 │  ├─ pos/                     restaurant app (installable)
-│  ├─ qr/                      guest menu (small bundle, few dependencies)
+│  ├─ guest/                   guest menu (small bundle, few dependencies)
 │  ├─ admin/                   Super Admin
 │  └─ print-agent/             Windows service, from Phase 5
 ├─ packages/
@@ -123,12 +123,24 @@ gantt
 | | |
 |---|---|
 | **Features** | QR generation, printable sheets, rotation; guest menu, cart, customisation, submission, approval modes, call waiter; simple order inbox on the POS |
-| **Database** | Orders part of 0007 |
+| **Database** | 0007 |
 | **Backend** | Join, the order transaction in [05 §5.4](05-workflows-realtime-offline.md), rate limits, heartbeat pause |
 | **Frontend** | Guest app; order inbox with sound |
 | **Depends on** | Phase 2 |
 | **Testing** | Table 3 scenario in parallel; retries with the network cut at each step; scans on cheap Android phones and old iPhones; load test of 200 guests |
 | **Done when** | Ten people at three tables order for 30 minutes on mobile data with no lost or doubled order, and the menu appears in under 2.5 s on 4G |
+
+State on 9 December 2026:
+
+| Part | State |
+|---|---|
+| Table 3 scenario in parallel | Done, automated test: one visit, four orders, numbered 1 to 4 |
+| Retries with the network cut | Done. In the browser test the answer gets lost three times and the page is reloaded; one order exists |
+| Load test of 200 guests | Done on one computer, `npm run test:load`: 800 orders at 40 tables with repeated sending, none lost or doubled, 99% sent in under 0.2 s |
+| Menu in under 2.5 s on 4G | About 1.3 s with Chrome imitating slow 4G and a slow phone, against a local server. **Open** from a deployed server |
+| Cheap Android phones and old iPhones | **Open.** The whole flow passes in the engines of Chrome and Safari on a computer, not on real phones |
+| Ten people at three tables for 30 minutes on mobile data | **Open.** Needs the hosting accounts and a restaurant |
+| Restaurant's logo and colour on the guest menu; interface in Hindi | Moved to Phase 8, before the pilot. Hindi names of dishes are shown |
 
 ### Phase 4: Orders and real time (4 weeks)
 
@@ -147,7 +159,7 @@ gantt
 | | |
 |---|---|
 | **Features** | Kitchen screen, stations, timers, late alerts, ready alerts, one-tap mode, print agent, kitchen tickets, cancellation tickets |
-| **Database** | Tickets, printers and print jobs from 0007 |
+| **Database** | 0008 |
 | **Backend** | Routing, status changes, print queue and agent protocol |
 | **Frontend** | Kitchen display, printer setup and test print |
 | **Depends on** | Phase 4; buy two common thermal printers (58 mm and 80 mm) |
@@ -161,7 +173,7 @@ A known limit: if power fails between printing and confirming, a job may print t
 | | |
 |---|---|
 | **Features** | Preview, discounts, both splits, issue, void and re-issue, credit notes, printing, PDF, receipt link, WhatsApp share, cash, card, UPI both ways, mixed payment, refunds, cash shifts |
-| **Database** | 0008 |
+| **Database** | 0009 |
 | **Backend** | Tax engine, numbering, gateway adapter, webhooks, reconciliation job |
 | **Frontend** | Bill and payment screens, find and reprint, shift open and close |
 | **Depends on** | Phase 5; **a chartered accountant**; a gateway test account (apply during Phase 4, approval takes time) |
@@ -175,7 +187,7 @@ WhatsApp sharing starts as a link the cashier sends from the restaurant's own Wh
 | | |
 |---|---|
 | **Features** | Dashboard, all reports, GST summary, leakage report, export, feedback; full Super Admin, plan limits, reminders, support tickets |
-| **Database** | 0009 |
+| **Database** | 0010 |
 | **Backend** | Nightly summaries that can be rebuilt, plan checks, subscription jobs |
 | **Frontend** | Dashboard, reports, Super Admin |
 | **Depends on** | Phase 6, with real pilot data |

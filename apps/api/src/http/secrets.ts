@@ -2,6 +2,8 @@ import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
 
 export const newToken = () => randomBytes(32).toString('base64url');
+/** 128 bits: impossible to guess, and short enough for a QR code that scans easily. */
+export const newQrToken = () => randomBytes(16).toString('base64url');
 export const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
 // No 0/O, 1/I/L, or U: the code is read aloud across a noisy room.

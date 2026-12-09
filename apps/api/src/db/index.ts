@@ -20,13 +20,23 @@ export function connect(connectionString: string, max = 10): Database {
   return new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
 }
 
+/** Two transactions that waited for each other: PostgreSQL stopped this one, so it starts again. */
+async function transact<T>(db: Database, work: (tx: Tx) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await db.transaction().execute((raw) => work(raw.withSchema('app') as Tx));
+    } catch (error) {
+      if ((error as { code?: string }).code !== '40P01' || attempt === 3) throw error;
+    }
+  }
+}
+
 /**
  * The only way to touch restaurant data. Everything inside sees one restaurant,
  * because row level security compares each row with this transaction's setting.
  */
 export function withTenant<T>(db: Database, restaurantId: string, run: (tx: Tx) => Promise<T>): Promise<T> {
-  return db.transaction().execute(async (raw) => {
-    const tx = raw.withSchema('app') as Tx;
+  return transact(db, async (tx) => {
     await setTenant(tx, restaurantId);
     return run(tx);
   });
@@ -41,8 +51,7 @@ export function withResolvedTenant<R extends { restaurant_id: string }, T>(
   resolve: (tx: Tx) => Promise<R | null | undefined>,
   run: (tx: Tx, resolved: R) => Promise<T>,
 ): Promise<T | null> {
-  return db.transaction().execute(async (raw) => {
-    const tx = raw.withSchema('app') as Tx;
+  return transact(db, async (tx) => {
     const resolved = await resolve(tx);
     if (!resolved) return null;
     await setTenant(tx, resolved.restaurant_id);

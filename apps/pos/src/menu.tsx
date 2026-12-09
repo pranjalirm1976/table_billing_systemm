@@ -1,11 +1,11 @@
 import { type Dish, isAvailable, type Menu, type MenuCategory, type ModifierGroup } from '@pos/contracts';
-import { api, Button, Dialog, Field, Form, Select, useAction } from '@pos/ui';
+import { api, Button, Dialog, Field, FoodMark, Form, Select, useAction } from '@pos/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useBranchId, useMenu, useRefresh, useStations, useTaxGroups } from './data.ts';
 import { DishForm } from './dish-form.tsx';
-import { FoodMark, matches, priceText, TaxSelect, usePricedRows } from './dish-parts.tsx';
+import { matches, priceText, TaxSelect, usePricedRows } from './dish-parts.tsx';
 import { Loading, PageTitle } from './shell.tsx';
 
 type Open = { kind: 'dish'; dish?: Dish } | { kind: 'category'; category?: MenuCategory } | { kind: 'choices' } | null;

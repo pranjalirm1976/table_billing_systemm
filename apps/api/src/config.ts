@@ -14,6 +14,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']),
   PORT: z.coerce.number().int().default(4000),
   WEB_ORIGINS: list,
+  /** Address of the guest app. It is printed inside every QR code, so it must never change. */
+  GUEST_URL: z.url().transform((url) => url.replace(/\/$/, '')),
   TRUSTED_PROXIES: z.coerce.number().int().min(0).default(0),
   DATABASE_URL: z.string().min(1),
   PLATFORM_DATABASE_URL: z.string().min(1),

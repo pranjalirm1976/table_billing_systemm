@@ -2,7 +2,7 @@ import type { AuditEntry, Device, StaffMember } from '@pos/contracts';
 import { api, Button, formatTime } from '@pos/ui';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useFloor, useMenu, useTaxGroups } from './data.ts';
+import { useFloor, useMenu, useQrOrdering, useTaxGroups } from './data.ts';
 import { FloorPage } from './floor.tsx';
 import { useCan, useMe } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
@@ -28,7 +28,8 @@ function FirstSteps() {
   const menu = useMenu();
   const floor = useFloor();
   const taxes = useTaxGroups();
-  if (!staff.data || !devices.data || !menu.data || !floor.data || !taxes.data) return null;
+  const qr = useQrOrdering();
+  if (!staff.data || !devices.data || !menu.data || !floor.data || !taxes.data || !qr.data) return null;
 
   const steps = [
     { done: floor.data.tables.length > 0, text: 'Add your tables', to: '/settings/tables' },
@@ -43,8 +44,14 @@ function FirstSteps() {
     { done: Boolean(branch?.fssai_number), text: 'Enter your FSSAI licence number', to: '/settings' },
     { done: staff.data.staff.length > 1, text: 'Add the people who work with you', to: '/staff' },
     { done: devices.data.devices.length > 0, text: 'Connect your till or a waiter phone', to: '/settings' },
+    {
+      done: qr.data.enabled,
+      text: 'Let guests order with their phones, if you like',
+      to: '/settings/qr',
+      optional: true,
+    },
   ].filter((step) => !step.done);
-  // Without GST there is no rate to enter, so that step alone must not stay here forever.
+  // Not every restaurant needs these, so they alone must not stay here forever.
   if (steps.every((step) => step.optional)) return null;
   return (
     <section className="mb-8 grid max-w-2xl gap-3">
@@ -94,6 +101,11 @@ const ACTIONS: Record<string, string> = {
   'tables.added': 'added tables',
   'table.changed': 'changed a table',
   'table.removed': 'removed a table',
+  'order.rejected': 'rejected an order',
+  'qr.changed': 'changed QR ordering',
+  'qr.paused': 'paused QR ordering',
+  'qr.resumed': 'ended the pause of QR ordering',
+  'qr.replaced': 'replaced the QR code of a table',
   'staff.added': 'added a person',
   'staff.changed': 'changed a person',
   'staff.pin_changed': 'changed a PIN',

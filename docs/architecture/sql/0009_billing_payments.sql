@@ -1,4 +1,4 @@
--- 0008 · Bills, GST documents, payments, refunds, cash shifts.   Ships in Phase 6
+-- 0009 · Bills, GST documents, payments, refunds, cash shifts.   Ships in Phase 6
 
 create type app.document_type  as enum ('tax_invoice','bill_of_supply','receipt','credit_note');
 create type app.bill_status    as enum ('draft','issued','void');
@@ -128,7 +128,7 @@ create table app.bill_items (
   gross_paise   bigint not null check (gross_paise >= 0),
   discount_paise bigint not null default 0,
   taxable_paise bigint not null check (taxable_paise >= 0),
-  tax_group_id  uuid not null,
+  tax_group_id  uuid,                             -- null: no tax, as on the order
   unique (restaurant_id, id),
   unique (bill_id, order_item_id),
   foreign key (restaurant_id, bill_id)       references app.bills (restaurant_id, id),

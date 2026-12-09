@@ -1,6 +1,6 @@
 # 3. Database (Deliverables 4 and 5)
 
-The complete schema, with every column, type, key, constraint and index, is in nine migration files. Those already in use are in [database/migrations/](../../database/migrations/). The others wait in [sql/](sql/) and move there when their phase starts. This document explains them.
+The complete schema, with every column, type, key, constraint and index, is in ten migration files. Those already in use are in [database/migrations/](../../database/migrations/). The others wait in [sql/](sql/) and move there when their phase starts. This document explains them.
 
 | Migration | Contents | Phase |
 |---|---|---|
@@ -10,9 +10,10 @@ The complete schema, with every column, type, key, constraint and index, is in n
 | [0004_events_audit](../../database/migrations/0004_events_audit.sql) | Event log, audit log, idempotency | 1 |
 | [0005_menu_tax](../../database/migrations/0005_menu_tax.sql) | Taxes, stations, menu | 2 |
 | [0006_tables_qr_sessions](../../database/migrations/0006_tables_qr_sessions.sql) | Tables, sessions, QR codes, guests | 2–3 |
-| [0007_orders_kitchen](sql/0007_orders_kitchen.sql) | Orders, kitchen tickets, printing | 3–5 |
-| [0008_billing_payments](sql/0008_billing_payments.sql) | Bills, payments, refunds, shifts | 6 |
-| [0009_feedback_reporting](sql/0009_feedback_reporting.sql) | Feedback, report summaries | 7 |
+| [0007_orders](../../database/migrations/0007_orders.sql) | Orders, and what QR ordering needs | 3–4 |
+| [0008_kitchen_printing](sql/0008_kitchen_printing.sql) | Kitchen tickets, printers, print jobs | 5 |
+| [0009_billing_payments](sql/0009_billing_payments.sql) | Bills, payments, refunds, shifts | 6 |
+| [0010_feedback_reporting](sql/0010_feedback_reporting.sql) | Feedback, report summaries | 7 |
 
 **These files were run, not only written.** They were applied to a real PostgreSQL 17 and checked for tenant isolation and for race conditions (§3.8). They also apply to Supabase's own PostgreSQL 17 image, run locally without superuser rights. They have not been run on a Supabase cloud project.
 

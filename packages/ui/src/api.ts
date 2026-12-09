@@ -25,6 +25,14 @@ export class RequestError extends Error {
 }
 
 export const apiUrl = (path: string) => `${BASE}${path}`;
+
+/** A random UUID. The browser's own function is missing on plain http, like a phone testing over Wi-Fi. */
+export const newKey = (): string =>
+  crypto.randomUUID?.() ??
+  '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) =>
+    (Number(c) ^ ((crypto.getRandomValues(new Uint8Array(1))[0] ?? 0) & (15 >> (Number(c) / 4)))).toString(16),
+  );
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -37,17 +45,21 @@ async function send<T>(method: string, path: string, body?: unknown, timeout = 1
   const headers: Record<string, string> = {};
   const file = body instanceof Blob ? body : null;
   if (body !== undefined) headers['Content-Type'] = file ? file.type : 'application/json';
-  if (method === 'POST') headers['Idempotency-Key'] = crypto.randomUUID();
+  // Guest orders carry their own key. Without this header, the browser of a guest can open the
+  // menu without asking the server for permission first, which saves time on mobile data.
+  if (method === 'POST' && !path.startsWith('/public/')) headers['Idempotency-Key'] = newKey();
 
   for (let attempt = 1; ; attempt++) {
     const again = repeatable && attempt < 3;
     let response: Response;
+    const abort = new AbortController(); // AbortSignal.timeout is missing on iPhones before iOS 16
+    setTimeout(() => abort.abort(), timeout);
     try {
       response = await fetch(apiUrl(path), {
         method,
         headers,
         credentials: 'include',
-        signal: AbortSignal.timeout(timeout),
+        signal: abort.signal,
         body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
       });
     } catch {

@@ -6,6 +6,7 @@ export function SettingsTabs() {
   const tabs = [
     { to: '/settings', label: 'General', show: true },
     { to: '/settings/tables', label: 'Tables', show: can('tables.manage') },
+    { to: '/settings/qr', label: 'QR ordering', show: can('tables.manage') },
     { to: '/settings/taxes', label: 'Taxes', show: can('settings.manage') },
     { to: '/settings/kitchen', label: 'Kitchen', show: can('settings.manage') },
   ].filter((t) => t.show);

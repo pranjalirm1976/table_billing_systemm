@@ -5,15 +5,20 @@ import { useEffect, useState } from 'react';
 
 /** Which loaded data an event makes out of date. Loading it twice is harmless. */
 const AFFECTED: Record<string, string[]> = {
-  'settings.changed': ['me', 'tax-registrations'],
+  'settings.changed': ['me', 'tax-registrations', 'qr'],
   'menu.changed': ['menu'],
   'menu.availability_changed': ['menu'],
   'stations.changed': ['stations', 'menu'],
-  'tables.changed': ['floor'],
+  'tables.changed': ['floor', 'qr'],
   'table.status_changed': ['floor'],
   'session.opened': ['floor'],
   'session.changed': ['floor'],
-  'session.closed': ['floor'],
+  'session.closed': ['floor', 'orders'],
+  'order.placed': ['orders', 'floor', 'visit'],
+  'order.confirmed': ['orders', 'floor', 'visit'],
+  'order.rejected': ['orders', 'floor', 'visit'],
+  'service.requested': ['orders', 'floor'],
+  'service.resolved': ['orders', 'floor'],
   'device.enrolled': ['devices'],
   'device.removed': ['devices', 'me'],
 };
@@ -93,15 +98,24 @@ function refresh(client: QueryClient, type: string) {
   for (const key of keys) void client.invalidateQueries({ queryKey: [key] });
 }
 
-/** Tells the server that this device is switched on and connected. */
-export function useHeartbeat(enrolled: boolean) {
+/**
+ * Tells the server that this device is switched on and connected. The answer is how many
+ * orders and calls wait, which a locked till also has to know.
+ */
+export function useHeartbeat(enrolled: boolean, seconds = 20): number {
+  const [waiting, setWaiting] = useState(0);
   useEffect(() => {
     if (!enrolled) return;
-    const beat = () => void api.post('/device/heartbeat').catch(() => {});
+    const beat = () =>
+      void api
+        .post<{ waiting: number }>('/device/heartbeat')
+        .then((answer) => setWaiting(answer.waiting))
+        .catch(() => {});
     beat();
-    const timer = setInterval(beat, 20_000);
+    const timer = setInterval(beat, seconds * 1000);
     return () => clearInterval(timer);
-  }, [enrolled]);
+  }, [enrolled, seconds]);
+  return waiting;
 }
 
 /** Calls `lock` after two minutes without a touch, click or key. */

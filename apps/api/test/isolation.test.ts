@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant } from '../src/db/index.ts';
-import { category, dish, newRestaurant, ok, ownerSql, PASSWORD, startApp } from './helpers.ts';
+import { cart, category, dish, newRestaurant, ok, ownerSql, PASSWORD, startApp } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startApp>>;
 let db: pg.Pool;
@@ -42,21 +42,28 @@ beforeAll(async () => {
   inB.tables = (await ok(b.owner.get(`/branches/${b.branchId}/floor`))).tables[0].id;
   inB.sessions = (await ok(b.owner.post(`/tables/${inB.tables}/sessions`, { guest_count: 2 }))).session.id;
 
+  // A guest of B orders and calls the waiter.
+  const availability = `/branches/${b.branchId}/menu-items/${inB['menu/items']}/availability`;
+  await ok(b.owner.put(`/branches/${b.branchId}/qr-ordering`, { enabled: true }));
+  await ok(b.owner.put(availability, { state: 'available' }));
+  const { codes } = await ok(b.owner.get(`/branches/${b.branchId}/qr-ordering`));
+  const guest = server.phone();
+  const { menu } = await ok(guest.post(`/public/qr/${codes[0].url.split('/t/')[1]}/join`));
+  const secret = menu.categories[0].dishes[0];
+  inB.variant = secret.variants[0].id;
+  const order = cart(28100, [{ variant_id: inB.variant, option_ids: [secret.choices[0].options[0].id] }]);
+  inB.orders = (await ok(guest.post('/public/orders', order))).order_id;
+  await ok(guest.post('/public/service-requests', { kind: 'call_waiter' }));
+  inB['service-requests'] = (await ok(b.owner.get(`/branches/${b.branchId}/orders`))).requests[0].id;
+  await ok(b.owner.put(availability, { state: 'sold_out_today' }));
+
   // B also gets a row in every table the API does not write yet.
   const id = b.me.restaurant.id;
   await db.query(
-    `with code as (
-       insert into app.qr_codes (restaurant_id, branch_id, table_id, token)
-       values ($1, $2, $3, replace(gen_random_uuid()::text, '-', '')) returning id
-     )
-     insert into app.guest_sessions (restaurant_id, branch_id, qr_code_id, table_id, token_hash, expires_at)
-     select $1, $2, id, $3, sha256(gen_random_uuid()::text::bytea), now() + interval '1 hour' from code`,
-    [id, b.branchId, inB.tables],
-  );
-  await db.query(
-    `insert into app.service_requests (restaurant_id, branch_id, table_session_id, kind)
-     values ($1, $2, $3, 'call_waiter')`,
-    [id, b.branchId, inB.sessions],
+    `insert into app.order_item_cancellations
+       (restaurant_id, order_item_id, quantity, prep_status_at_cancel, reason, cancelled_by_staff_id)
+     select $1, id, 1, 'new', 'Test', $2 from app.order_items where restaurant_id = $1`,
+    [id, inB.staff],
   );
   await db.query(`insert into app.support_tickets (restaurant_id, subject) values ($1, 'Help')`, [id]);
   await db.query(
@@ -76,11 +83,6 @@ beforeAll(async () => {
     [id],
   );
   await db.query(`insert into app.platform_usage_daily (restaurant_id, usage_date) values ($1, current_date)`, [id]);
-  await db.query(
-    `insert into app.branch_counters (restaurant_id, branch_id, business_date, kind, value)
-     values ($1, $2, current_date, 'order', 1)`,
-    [id, b.branchId],
-  );
 });
 afterAll(async () => {
   await db.end();
@@ -187,10 +189,12 @@ describe('restaurant A against the data of B', () => {
       'PUT /v1/tables/:id/manual-status': { status: 'blocked' },
       'POST /v1/tables/:id/sessions': { guest_count: 1 },
       'PATCH /v1/sessions/:id': { guest_count: 1 },
+      'PUT /v1/branches/:id/qr-ordering': { enabled: false },
+      'POST /v1/orders/:id/reject': { reason: 'Taken over' },
     };
     // Taken from the running app, so a new endpoint is covered (or fails here) by itself.
     const targets = server.routes.filter(
-      (r) => r.url.includes('/:') && r.method !== 'HEAD' && !r.access.startsWith('platform'),
+      (r) => r.url.includes('/:') && r.method !== 'HEAD' && !r.access.startsWith('platform') && r.access !== 'public',
     );
     expect(targets.length).toBeGreaterThan(5);
     for (const { method, url } of targets) {
@@ -228,6 +232,7 @@ describe('restaurant A against the data of B', () => {
       a.owner.put(`/branches/${b.branchId}/menu-items/${own}/availability`, { state: 'sold_out' }),
       a.owner.post('/tables', { branch_id: a.branchId, area_id: inB.areas, seats: 2, labels: ['X'] }),
       a.owner.get(`/menu?branch_id=${b.branchId}`),
+      a.owner.post('/orders/approve', { order_ids: [inB.orders] }),
       a.owner.get(`/kitchen/stations?branch_id=${b.branchId}`),
     ];
     const statuses = (await Promise.all(attempts)).map((r) => r.status);
@@ -245,12 +250,26 @@ describe('restaurant A against the data of B', () => {
     expect([branch.status, role.status]).toEqual([404, 404]);
   });
 
+  it('gives its guests nothing of B', async () => {
+    await ok(a.owner.put(`/branches/${a.branchId}/qr-ordering`, { enabled: true }));
+    await ok(a.owner.post('/tables', { branch_id: a.branchId, area_id: null, seats: 2, labels: ['G1'] }));
+    await a.enrol();
+    const { codes } = await ok(a.owner.get(`/branches/${a.branchId}/qr-ordering`));
+    const guest = server.phone();
+    const home = await ok(guest.post(`/public/qr/${codes[0].url.split('/t/')[1]}/join`));
+    expect(JSON.stringify(home)).not.toContain('Secret');
+    const stolen = await guest.post('/public/orders', cart(28000, [{ variant_id: inB.variant }]));
+    expect(stolen.code).toBe('ITEM_UNAVAILABLE');
+    expect(JSON.stringify(stolen.body)).not.toContain('Secret');
+  });
+
   it('sees only its own staff, devices and history', async () => {
     const menu = `/menu?branch_id=${a.branchId}`;
     const floor = `/branches/${a.branchId}/floor`;
-    const lists = ['/staff', '/devices', '/audit-logs', '/tax-registrations', '/tax-groups', menu, floor].map((path) =>
-      ok(a.owner.get(path)),
-    );
+    const inbox = `/branches/${a.branchId}/orders`;
+    const qr = `/branches/${a.branchId}/qr-ordering`;
+    const paths = ['/staff', '/devices', '/audit-logs', '/tax-registrations', '/tax-groups', menu, floor, inbox, qr];
+    const lists = paths.map((path) => ok(a.owner.get(path)));
     const all = JSON.stringify(await Promise.all(lists));
     for (const secret of [inB.staff, inB.devices, 'Restaurant B', 'Secret']) expect(all).not.toContain(secret);
   });
@@ -279,6 +298,7 @@ describe('limits of each database role', () => {
       'idempotency_keys',
       'menu_items',
       'table_sessions',
+      'orders',
     ]) {
       await expect(sql`select 1 from ${sql.table(`app.${table}`)}`.execute(server.deps.platformDb)).rejects.toThrow(
         'permission denied',

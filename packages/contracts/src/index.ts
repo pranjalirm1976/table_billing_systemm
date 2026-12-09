@@ -390,6 +390,42 @@ const guestCount = z.number('Enter a number').int().min(1).max(200);
 export const seatBody = z.object({ guest_count: guestCount });
 export const sessionUpdateBody = z.object({ guest_count: guestCount });
 
+// ── QR ordering ─────────────────────────────────────────────────────────────
+export const APPROVAL_MODES = ['approve_first', 'approve_all', 'auto'] as const;
+export const qrOrderingBody = z.object({
+  enabled: z.boolean().optional(),
+  approval_mode: z.enum(APPROVAL_MODES).optional(),
+  /** A larger order waits for staff, whatever the mode. */
+  max_order_paise: z.number('Enter an amount').int().min(100_00, 'At least ₹100').max(1_000_000_00).optional(),
+  /** 0 ends a pause. */
+  pause_minutes: z.number().int().min(0).max(720).optional(),
+});
+export const qrParams = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{22,64}$/) });
+
+// ── Orders ──────────────────────────────────────────────────────────────────
+export const guestOrderBody = z.object({
+  /** Made once per cart. Sending it again returns the first order. */
+  client_request_id: z.uuid(),
+  items: z
+    .array(
+      z.object({
+        variant_id: z.uuid(),
+        quantity: z.number().int().min(1).max(20, 'At most 20 of one dish'),
+        option_ids: z.array(z.uuid()).max(40),
+        instructions: optionalText(200),
+      }),
+    )
+    .min(1, 'Choose something first')
+    .max(40, 'At most 40 different dishes in one order'),
+  /** What the guest saw. Never used as a price. */
+  expected_total_paise: z.number().int().min(0),
+  confirm_repeat: z.boolean(),
+});
+export const approveBody = z.object({ order_ids: z.array(z.uuid()).min(1).max(50) });
+export const rejectBody = z.object({ reason: text(120) });
+export const SERVICE_KINDS = ['call_waiter', 'request_bill'] as const;
+export const serviceRequestBody = z.object({ kind: z.enum(SERVICE_KINDS) });
+
 // ── Lists ───────────────────────────────────────────────────────────────────
 export const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -573,9 +609,94 @@ export type FloorTable = {
   label: string;
   seats: number;
   status: TableStatus;
-  session: { id: string; opened_at: string; guest_count: number | null } | null;
+  session: { id: string; opened_at: string; guest_count: number | null; total_paise: number } | null;
+  /** Guests' orders that wait for a person. */
+  waiting: { order_ids: string[]; total_paise: number } | null;
+  requests: { id: string; kind: ServiceKind }[];
 };
 export type Floor = { areas: { id: string; name: string }[]; tables: FloorTable[] };
+
+export type ServiceKind = (typeof SERVICE_KINDS)[number];
+export type OrderStatus = 'pending_approval' | 'confirmed' | 'rejected' | 'cancelled';
+export type OrderItem = {
+  id: string;
+  name: string;
+  /** Null when the dish has only one size. */
+  size: string | null;
+  food_type: FoodType;
+  quantity: number;
+  options: string[];
+  instructions: string | null;
+  total_paise: number;
+};
+export type Order = {
+  id: string;
+  order_no: number;
+  status: OrderStatus;
+  status_reason: string | null;
+  placed_at: string;
+  total_paise: number;
+  items: OrderItem[];
+};
+export type StaffOrder = Order & { table: string; source: 'qr' | 'waiter'; decided_by: string | null };
+export type ServiceRequest = { id: string; kind: ServiceKind; table: string; created_at: string };
+export type Inbox = { waiting: StaffOrder[]; requests: ServiceRequest[]; recent: StaffOrder[] };
+
+export type QrOrdering = {
+  enabled: boolean;
+  approval_mode: (typeof APPROVAL_MODES)[number];
+  max_order_paise: number;
+  paused_until: string | null;
+  /** Whether guests can order at this moment, and if not, why. */
+  state: 'open' | 'off' | 'plan' | 'paused' | 'offline';
+  /** Null for people who may not see them. */
+  codes: { table_id: string; label: string; area_id: string | null; url: string }[] | null;
+};
+
+// What a guest's phone gets. Deliberately less than staff see.
+export type GuestDish = {
+  id: string;
+  name: string;
+  name_hi: string | null;
+  description: string | null;
+  food_type: FoodType;
+  image_url: string | null;
+  available: boolean;
+  variants: { id: string; name: string; price_paise: number }[];
+  choices: {
+    id: string;
+    name: string;
+    min_select: number;
+    max_select: number;
+    options: { id: string; name: string; price_paise: number }[];
+  }[];
+};
+export type GuestMenu = {
+  categories: { id: string; name: string; name_hi: string | null; served: string | null; dishes: GuestDish[] }[];
+};
+export type GuestVisit = {
+  table: string;
+  can_order: boolean;
+  /** Null until this phone has ordered. */
+  status: 'open' | 'billing' | 'closed' | null;
+  orders: (Order & { mine: boolean; waiting_seconds: number })[];
+  total_paise: number;
+  requests: ServiceKind[];
+};
+export type GuestHome = {
+  restaurant: string;
+  /** Tax comes on top of the menu prices. */
+  tax_added: boolean;
+  menu: GuestMenu;
+  visit: GuestVisit;
+};
+
+/** Whether a category is served at `now`, a time like '18:30'. From 22:00 to 02:00 passes midnight. */
+export function isServed(category: Pick<MenuCategory, 'serve_from' | 'serve_until'>, now: string) {
+  const { serve_from: from, serve_until: until } = category;
+  if (!from || !until) return true;
+  return from < until ? from <= now && now < until : now >= from || now < until;
+}
 
 /** True when a dish can be ordered now. A dish that is sold out for today returns by itself. */
 export const isAvailable = (dish: Pick<Dish, 'sold_out'>, now = Date.now()) =>

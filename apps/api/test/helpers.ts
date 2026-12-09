@@ -12,6 +12,7 @@ import { s3Images } from '../src/modules/menu/index.ts';
 import { testUrl } from './global-setup.ts';
 
 export const ORIGIN = 'http://pos.test';
+export const GUEST_ORIGIN = 'http://qr.test';
 export const PASSWORD = 'correct horse battery';
 export const CODE = '123456';
 
@@ -65,6 +66,7 @@ export async function startApp() {
     NODE_ENV: 'test',
     PORT: 0,
     WEB_ORIGINS: [ORIGIN],
+    GUEST_URL: GUEST_ORIGIN,
     TRUSTED_PROXIES: 1, // lets each test client have its own address, and rate limit
     DATABASE_URL: testUrl('app_api'),
     PLATFORM_DATABASE_URL: testUrl('app_platform'),
@@ -88,6 +90,7 @@ export async function startApp() {
     deps,
     routes,
     client: () => new Client(app),
+    phone: () => new Client(app, GUEST_ORIGIN),
     stop: async () => {
       await app.close();
       await Promise.all([deps.db.destroy(), deps.platformDb.destroy()]);
@@ -102,8 +105,10 @@ export class Client {
   cookies: Record<string, string> = {};
   address = `10.0.${nextAddress >> 8}.${nextAddress++ & 255}`;
   app: FastifyInstance;
-  constructor(app: FastifyInstance) {
+  origin: string;
+  constructor(app: FastifyInstance, origin = ORIGIN) {
     this.app = app;
+    this.origin = origin;
   }
 
   async send(method: string, path: string, body?: object, headers: Record<string, string> = {}) {
@@ -111,7 +116,7 @@ export class Client {
       method: method as 'GET',
       url: `/v1${path}`,
       headers: {
-        origin: ORIGIN,
+        origin: this.origin,
         'x-forwarded-for': this.address,
         ...(method === 'POST' ? { 'idempotency-key': crypto.randomUUID() } : {}),
         ...headers,
@@ -134,28 +139,7 @@ export class Client {
   delete = (path: string) => this.send('DELETE', path);
 }
 
-/** A dish with the least a form sends. */
-export const dish = (category_id: string, name: string, more: object = {}) => ({
-  category_id,
-  name,
-  name_hi: null,
-  description: null,
-  food_type: 'veg',
-  short_code: null,
-  tax_group_id: null,
-  image_path: null,
-  variants: [{ name: 'Regular', price_paise: 28000 }],
-  modifier_group_ids: [],
-  ...more,
-});
-export const category = (name: string, more: object = {}) => ({
-  name,
-  name_hi: null,
-  tax_group_id: null,
-  serve_from: null,
-  serve_until: null,
-  ...more,
-});
+export { category, dish } from './shapes.ts';
 
 export async function ok<T extends { status: number; body: unknown }>(promise: Promise<T>): Promise<T['body']> {
   const response = await promise;
@@ -199,3 +183,55 @@ export async function newRestaurant(makeClient: () => Client, name = 'Spice Gard
   };
   return { owner, email, me, role, branchId, enrol, addWithPin };
 }
+
+type Message = { event: string; id: number; data: { type?: string }; at: number };
+
+/** Reads a live stream the way a browser does. */
+export async function listen(base: string, path: string, cookies: Record<string, string>, headers = {}) {
+  const abort = new AbortController();
+  const cookie = Object.entries(cookies)
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; ');
+  const response = await fetch(`${base}/v1${path}`, {
+    signal: abort.signal,
+    headers: { origin: ORIGIN, cookie, ...headers },
+  });
+  const messages: Message[] = [];
+  const read = async () => {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for await (const chunk of response.body ?? []) {
+      buffer += decoder.decode(chunk, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() ?? '';
+      for (const part of parts) {
+        const field = (name: string) => part.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1] ?? '';
+        messages.push({
+          event: field('event'),
+          id: Number(field('id')),
+          data: JSON.parse(field('data')),
+          at: Date.now(),
+        });
+      }
+    }
+  };
+  const reading = response.ok ? read().catch(() => {}) : Promise.resolve();
+  return {
+    status: response.status,
+    messages,
+    changes: () => messages.filter((m) => m.event === 'change'),
+    stop: async () => {
+      abort.abort();
+      await reading;
+    },
+  };
+}
+
+/** A cart with the key and total that the guest app sends. */
+export const cart = (expected_total_paise: number, items: object[], more: object = {}) => ({
+  client_request_id: crypto.randomUUID(),
+  expected_total_paise,
+  confirm_repeat: false,
+  items: items.map((item) => ({ quantity: 1, option_ids: [], instructions: null, ...item })),
+  ...more,
+});

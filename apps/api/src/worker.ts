@@ -9,7 +9,8 @@ const db = connect(url, 2);
 
 async function maintain() {
   try {
-    const { rows } = await sql<{ result: object }>`select app.run_maintenance() as result`.execute(db);
+    const { rows } = await sql<{ result: object }>`select app.run_maintenance()
+      || jsonb_build_object('guests_deleted', app.delete_old_guests()) as result`.execute(db);
     console.log(JSON.stringify({ job: 'maintenance', ...rows[0]?.result }));
   } catch (error) {
     console.error(JSON.stringify({ job: 'maintenance', error: (error as Error).message }));

@@ -31,6 +31,14 @@ export type JsonPrimitive = boolean | number | string | null;
 
 export type JsonValue = JsonArray | JsonObject | JsonPrimitive;
 
+export type OrderSource = "qr" | "waiter";
+
+export type OrderStatus = "cancelled" | "confirmed" | "pending_approval" | "rejected";
+
+export type OrderType = "delivery" | "dine_in" | "takeaway";
+
+export type PrepStatus = "accepted" | "cancelled" | "new" | "preparing" | "ready" | "served";
+
 export type QrApprovalMode = "approve_all" | "approve_first" | "auto";
 
 export type RestaurantStatus = "active" | "closed" | "suspended";
@@ -284,6 +292,74 @@ export interface ModifierOptions {
   updated_at: Generated<Timestamp>;
 }
 
+export interface OrderItemCancellations {
+  approved_by_staff_id: string | null;
+  cancelled_by_staff_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  order_item_id: string;
+  prep_status_at_cancel: PrepStatus;
+  quantity: number;
+  reason: string;
+  restaurant_id: string;
+}
+
+export interface OrderItemModifiers {
+  group_name: string;
+  id: Generated<string>;
+  option_id: string;
+  option_name: string;
+  order_item_id: string;
+  price_paise: Int8;
+  restaurant_id: string;
+}
+
+export interface OrderItems {
+  cancelled_quantity: Generated<number>;
+  created_at: Generated<Timestamp>;
+  food_type: FoodType;
+  id: Generated<string>;
+  instructions: string | null;
+  item_name: string;
+  line_no: number;
+  menu_item_id: string;
+  modifiers_paise: Generated<Int8>;
+  order_id: string;
+  prep_status: Generated<PrepStatus>;
+  price_includes_tax: boolean;
+  quantity: number;
+  restaurant_id: string;
+  tax_group_id: string | null;
+  unit_price_paise: Int8;
+  updated_at: Generated<Timestamp>;
+  variant_id: string;
+  variant_name: string;
+}
+
+export interface Orders {
+  branch_id: string;
+  business_date: string;
+  cart_hash: Buffer;
+  client_request_id: string;
+  created_at: Generated<Timestamp>;
+  created_by_staff_id: string | null;
+  decided_at: Timestamp | null;
+  decided_by_staff_id: string | null;
+  device_id: string | null;
+  guest_session_id: string | null;
+  id: Generated<string>;
+  notes: string | null;
+  order_no: number;
+  order_type: Generated<OrderType>;
+  placed_at: Generated<Timestamp>;
+  restaurant_id: string;
+  source: OrderSource;
+  status: OrderStatus;
+  status_reason: string | null;
+  table_session_id: string | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface Permissions {
   description: string;
   key: string;
@@ -379,7 +455,8 @@ export interface ServiceRequests {
   resolved_at: Timestamp | null;
   resolved_by_staff_id: string | null;
   restaurant_id: string;
-  table_session_id: string;
+  table_id: string;
+  table_session_id: string | null;
 }
 
 export interface StaffBranches {
@@ -545,6 +622,14 @@ export interface Users {
   id: string;
 }
 
+export interface VSessionRunningTotal {
+  branch_id: string | null;
+  items_total_paise: Int8 | null;
+  orders_count: Int8 | null;
+  restaurant_id: string | null;
+  table_session_id: string | null;
+}
+
 export interface VTableStatus {
   area_id: string | null;
   branch_id: string | null;
@@ -579,6 +664,10 @@ export interface DB {
   menu_items: MenuItems;
   modifier_groups: ModifierGroups;
   modifier_options: ModifierOptions;
+  order_item_cancellations: OrderItemCancellations;
+  order_item_modifiers: OrderItemModifiers;
+  order_items: OrderItems;
+  orders: Orders;
   permissions: Permissions;
   plan_entitlements: PlanEntitlements;
   plans: Plans;
@@ -604,5 +693,6 @@ export interface DB {
   tax_rates: TaxRates;
   tax_registrations: TaxRegistrations;
   users: Users;
+  v_session_running_total: VSessionRunningTotal;
   v_table_status: VTableStatus;
 }
