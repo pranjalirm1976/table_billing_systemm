@@ -766,6 +766,13 @@ export type PrepStatus = (typeof PREP_STATUSES)[number];
 export const ADVANCE_TO = ['preparing', 'ready', 'served'] as const;
 
 export const kitchenQuery = z.object({ branch_id: z.uuid(), station_id: z.uuid().optional() });
+
+/** Who can confirm with a PIN: managers who may take dishes back, give a big discount or void a bill. */
+export const approversQuery = z.object({
+  permission: z
+    .enum(['orders.cancel_any', 'bills.discount', 'bills.void', 'payments.refund'])
+    .default('orders.cancel_any'),
+});
 export const advanceBody = z.object({
   /** Where the dishes go. Dishes already there or further stay as they are. */
   to: z.enum(ADVANCE_TO),
@@ -906,6 +913,48 @@ export const voidBillBody = z.object({
   /** Issue a new bill at once, with a new number, for the same dishes. */
   reissue: z.boolean().default(false),
 });
+/** Gives back dishes of an issued bill, and usually the money for them in the same step. */
+export const creditNoteBody = z.object({
+  reason: text(120),
+  items: z
+    .array(z.object({ bill_item_id: z.uuid(), quantity: z.number().int().min(1).max(99) }))
+    .min(1, 'Choose at least one dish')
+    .max(200),
+  /** Hand the money back from this payment. Without it, the bill shows a refund still owed. */
+  refund_payment_id: z.uuid().nullable().default(null),
+  print: z.boolean().default(true),
+});
+/** The guest's phone, for a WhatsApp message. Ten digits, with or without +91. */
+export const shareBillBody = z.object({
+  phone: z
+    .string()
+    .trim()
+    .transform((v) => v.replace(/[\s-]/g, ''))
+    .pipe(z.string().regex(/^(\+?91)?[6-9]\d{9}$/, 'A mobile number has 10 digits'))
+    .nullable()
+    .optional(),
+});
+export type BillShare = { url: string; pdf_url: string; whatsapp_text: string; whatsapp_url: string };
+/** The receipt a guest opens from the link: the printed bill, and any credit notes after it. */
+export type Receipt = {
+  restaurant: string;
+  doc_number: string;
+  total_paise: number;
+  issued_at: string;
+  lines: PrintLine[];
+  pdf_url: string;
+};
+
+/** What a credit note would give back, before anyone confirms it. */
+export const creditPreviewBody = creditNoteBody.pick({ items: true });
+/** Bills of one business day, newest first; or one bill by its number, any day. */
+export const billsQuery = z.object({
+  branch_id: z.uuid(),
+  date: z.iso.date().optional(),
+  number: z.string().trim().max(16).optional(),
+});
+/** Money handed back without a new credit note: a refund still owed, or a payment made twice. */
+export const refundBody = z.object({ amount_paise: paise.min(1, 'Enter the amount'), reason: text(120) });
 
 export type BillTaxLine = { component: string; rate_bps: number; taxable_paise: number; amount_paise: number };
 export type BillItem = {
@@ -917,6 +966,8 @@ export type BillItem = {
   gross_paise: number;
   discount_paise: number;
   taxable_paise: number;
+  /** Given back on credit notes. Always 0 on a preview. */
+  credited_quantity: number;
 };
 export type BillTotalsView = {
   doc_type: DocumentType;
@@ -940,6 +991,33 @@ export type Payment = {
   reference: string | null;
   recorded_by: string | null;
   created_at: string;
+  /** Paid twice, or paid after the bill was settled another way: to be handed back. */
+  is_excess: boolean;
+  /** What can still be handed back from this payment. */
+  refundable_paise: number;
+};
+export type CreditNote = {
+  id: string;
+  doc_number: string;
+  reason: string;
+  issued_at: string;
+  issued_by: string | null;
+  items: { bill_item_id: string; description: string; quantity: number; taxable_paise: number }[];
+  taxes: BillTaxLine[];
+  taxable_paise: number;
+  tax_paise: number;
+  round_off_paise: number;
+  total_paise: number;
+};
+export type Refund = {
+  id: string;
+  payment_id: string;
+  credit_note_id: string | null;
+  method: PaymentMethod;
+  amount_paise: number;
+  reason: string;
+  by: string | null;
+  created_at: string;
 };
 export type Bill = BillTotalsView & {
   id: string;
@@ -952,9 +1030,17 @@ export type Bill = BillTotalsView & {
   discount_reason: string | null;
   buyer_name: string | null;
   buyer_gstin: string | null;
+  /** Received and kept: payments less refunds. */
   paid_paise: number;
+  /** Total less credit notes less what was paid. Never below zero. */
   due_paise: number;
+  credited_paise: number;
+  refunded_paise: number;
+  /** Credit notes gave back more than was refunded: money the guest is still owed. */
+  refund_due_paise: number;
   payments: Payment[];
+  credit_notes: CreditNote[];
+  refunds: Refund[];
   void_reason: string | null;
   replaces_bill_id: string | null;
 };

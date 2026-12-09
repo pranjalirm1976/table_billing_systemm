@@ -117,6 +117,16 @@ const ACTIONS: Record<string, string> = {
   'device.code_created': 'created a device code',
   'device.enrolled': 'connected a device',
   'device.removed': 'removed a device',
+  'bill.issued': 'issued a bill',
+  'bill.voided': 'voided a bill',
+  'bill.printed': 'printed a bill again',
+  'payment.recorded': 'took a payment',
+  'credit_note.issued': 'gave dishes back with a credit note',
+  'refund.recorded': 'handed money back',
+  'session.closed_unpaid': 'closed a table without payment',
+  'shift.opened': 'opened the cash drawer',
+  'shift.cash_moved': 'noted cash taken out or put in',
+  'shift.closed': 'closed the cash drawer',
 };
 const ACTORS: Record<string, string> = { system: 'System', platform: 'Support team', guest: 'Guest' };
 
@@ -161,10 +171,10 @@ export function HistoryPage() {
 
 /** Which dish, person or table. A change of the name itself shows the old one here. */
 function subject({ before, after }: AuditEntry) {
-  const { name, display_name, table } = { ...(after ?? {}), ...(before ?? {}) } as Record<string, unknown>;
-  return (name ?? display_name ?? table ?? '') as string;
+  const { name, display_name, table, number } = { ...(after ?? {}), ...(before ?? {}) } as Record<string, unknown>;
+  return (name ?? display_name ?? table ?? number ?? '') as string;
 }
-const SUBJECT_KEYS = ['name', 'display_name', 'table'];
+const SUBJECT_KEYS = ['name', 'display_name', 'table', 'number'];
 
 function Differences({ before, after }: { before: unknown; after: unknown }) {
   const old = (before ?? {}) as Record<string, unknown>;

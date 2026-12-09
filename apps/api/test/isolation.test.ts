@@ -79,7 +79,7 @@ beforeAll(async () => {
     await ok(b.owner.post(`/sessions/${inB.sessions}/bills`, { discount, expected_total_paise: preview.total_paise }))
   ).bills[0].id;
   const upi = { id: crypto.randomUUID(), method: 'upi', amount_paise: 100, reference: 'B' };
-  await ok(b.owner.post(`/bills/${inB.bills}/payments`, upi));
+  inB.payments = (await ok(b.owner.post(`/bills/${inB.bills}/payments`, upi))).bill.payments[0].id;
 
   // B also gets a row in every table the API does not write yet.
   const id = b.me.restaurant.id;
@@ -284,6 +284,13 @@ describe('restaurant A against the data of B', () => {
       'POST /v1/sessions/:id/close': { unpaid_reason: 'Taken over' },
       'POST /v1/bills/:id/void': { reason: 'Taken over' },
       'POST /v1/bills/:id/payments': { id: crypto.randomUUID(), method: 'upi', amount_paise: 100 },
+      'POST /v1/bills/:id/credit-notes': {
+        reason: 'Taken over',
+        items: [{ bill_item_id: crypto.randomUUID(), quantity: 1 }],
+      },
+      'POST /v1/payments/:id/refunds': { amount_paise: 100, reason: 'Taken over' },
+      'POST /v1/bills/:id/credit-preview': { items: [{ bill_item_id: crypto.randomUUID(), quantity: 1 }] },
+      'POST /v1/bills/:id/share': {},
       'POST /v1/shifts/:id/movements': { amount_paise: -100, reason: 'Taken over' },
       'POST /v1/shifts/:id/close': { counted_cash_paise: 0 },
     };

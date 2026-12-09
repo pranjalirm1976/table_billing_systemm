@@ -1,6 +1,7 @@
 // Orders taken by staff, and taking dishes back. docs/architecture/05, sections 5.5 and 5.6.
 import {
   type Approver,
+  approversQuery,
   cancelItemBody,
   cancelOrderBody,
   idParams,
@@ -170,10 +171,11 @@ export function waiterRoutes(app: FastifyInstance, deps: Deps) {
     url: '/branches/:id/approvers',
     access: 'any_staff',
     params: idParams,
-    handler: async ({ tx, auth, params }): Promise<{ approvers: Approver[] }> => {
+    query: approversQuery,
+    handler: async ({ tx, auth, params, query }): Promise<{ approvers: Approver[] }> => {
       requireBranch(auth, params.id);
       return {
-        approvers: await approvers(tx, params.id, 'orders.cancel_any')
+        approvers: await approvers(tx, params.id, query.permission)
           .orderBy('s.display_name')
           .select(['s.id', 's.display_name', 'r.name as role_name'])
           .execute(),

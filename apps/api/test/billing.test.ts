@@ -345,6 +345,224 @@ describe('paying', () => {
   });
 });
 
+describe('giving money back', () => {
+  /** The design's ₹869 bill, paid in cash at an open drawer. */
+  async function paid869() {
+    const r = await restaurant();
+    const { shift } = await ok(r.till.post('/shifts', { opening_float_paise: 100000 }));
+    const { session_id } = await r.order('1', [
+      ['Paneer Tikka', 2],
+      ['Dal Makhani', 1],
+    ]);
+    const discount = { kind: 'percent', value: 1000, reason: 'Regular guest' };
+    const { bills } = await ok(r.bill(session_id, { discount, approval: r.approval }));
+    const bill: Bill = bills[0];
+    const { bill: after } = await ok(
+      r.pay(bill.id, { method: 'cash', amount_paise: 86900, cash_tendered_paise: 86900 }),
+    );
+    const item = (name: string) => after.items.find((i: { description: string }) => i.description === name).id;
+    return { r, shift, bill: after as Bill, paneer: item('Paneer Tikka'), dal: item('Dal Makhani') };
+  }
+
+  it('gives back one dish with its tax under its own number, with a manager, from the drawer', async () => {
+    const { r, shift, bill, paneer } = await paid869();
+    const body = {
+      reason: 'Paneer was cold',
+      items: [{ bill_item_id: paneer, quantity: 1 }],
+      refund_payment_id: bill.payments[0]?.id,
+    };
+    const alone = await r.till.post(`/bills/${bill.id}/credit-notes`, body);
+    expect(alone).toMatchObject({ status: 403, code: 'APPROVAL_REQUIRED' });
+    const { credit_note, bill: after } = await ok(
+      r.till.post(`/bills/${bill.id}/credit-notes`, { ...body, approval: r.approval }),
+    );
+    // 252.00 taxable, CGST and SGST 6.30 each: 264.60.
+    expect(credit_note).toMatchObject({
+      doc_number: 'C1/2627/000001',
+      reason: 'Paneer was cold',
+      taxable_paise: 25200,
+      tax_paise: 1260,
+      round_off_paise: 0,
+      total_paise: 26460,
+      items: [{ description: 'Paneer Tikka', quantity: 1, taxable_paise: 25200 }],
+    });
+    expect(after).toMatchObject({
+      total_paise: 86900,
+      credited_paise: 26460,
+      refunded_paise: 26460,
+      paid_paise: 60440,
+      due_paise: 0,
+      refund_due_paise: 0,
+    });
+    expect(after.items.find((i: { id: string }) => i.id === paneer).credited_quantity).toBe(1);
+    expect(after.payments[0]).toMatchObject({ refundable_paise: 60440 });
+    const { rows } = await db.query(
+      `select after from app.audit_logs where entity_id = $1 and action = 'credit_note.issued'`,
+      [bill.id],
+    );
+    expect(rows[0].after).toMatchObject({
+      number: 'C1/2627/000001',
+      against: bill.doc_number,
+      approved_by: r.managerId,
+    });
+
+    // The cash went out of the drawer: 1000 + 869 - 264.60.
+    const closed = await ok(r.till.post(`/shifts/${shift.id}/close`, { counted_cash_paise: 160440 }));
+    expect(closed.shift).toMatchObject({ expected_cash_paise: 160440 });
+  });
+
+  it('the last note takes the round-off, the notes make the bill, and an owed refund is settled', async () => {
+    const { r, bill, paneer, dal } = await paid869();
+    const credit = (items: object[], refund = true) =>
+      r.till.post(`/bills/${bill.id}/credit-notes`, {
+        reason: 'Wrong table',
+        items,
+        refund_payment_id: refund ? bill.payments[0]?.id : null,
+        approval: r.approval,
+      });
+    await ok(credit([{ bill_item_id: paneer, quantity: 1 }]));
+    const { bill: after, credit_note } = await ok(
+      credit(
+        [
+          { bill_item_id: paneer, quantity: 1 },
+          { bill_item_id: dal, quantity: 1 },
+        ],
+        false,
+      ),
+    );
+    expect(credit_note).toMatchObject({ doc_number: 'C1/2627/000002', round_off_paise: -40, total_paise: 60440 });
+    expect(after).toMatchObject({
+      credited_paise: 86900,
+      refunded_paise: 26460,
+      due_paise: 0,
+      refund_due_paise: 60440,
+    });
+    expect(await credit([{ bill_item_id: dal, quantity: 1 }])).toMatchObject({ code: 'CREDIT_TOO_MANY' });
+
+    const payment = bill.payments[0]?.id;
+    const refund = (amount_paise: number) =>
+      r.till.post(`/payments/${payment}/refunds`, { amount_paise, reason: 'Wrong table', approval: r.approval });
+    expect(await refund(60441)).toMatchObject({ code: 'REFUND_EXCEEDS_OWED' });
+    const settled = await ok(refund(60440));
+    expect(settled.bill).toMatchObject({ refunded_paise: 86900, paid_paise: 0, refund_due_paise: 0 });
+    expect(await refund(100)).toMatchObject({ code: 'NEEDS_CREDIT_NOTE' });
+  });
+
+  it('lets only one of two full refunds at once through', async () => {
+    const { r, bill, paneer, dal } = await paid869();
+    const other = (await r.enrol('Bar till', 'pos')).client;
+    await ok(other.post('/device/pin-login', { staff_id: r.cashierId, pin: '2580' }));
+    const body = {
+      reason: 'Guest left unhappy',
+      items: [
+        { bill_item_id: paneer, quantity: 2 },
+        { bill_item_id: dal, quantity: 1 },
+      ],
+      approval: r.approval,
+    };
+    const answers = await Promise.all([
+      r.till.post(`/bills/${bill.id}/credit-notes`, body),
+      other.post(`/bills/${bill.id}/credit-notes`, body),
+    ]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    const { rows } = await db.query(
+      'select sum(total_paise)::int as credited from app.credit_notes where bill_id = $1',
+      [bill.id],
+    );
+    expect(rows[0].credited).toBe(86900);
+  });
+
+  it('voids an unpaid bill instead, and takes no more than a credited bill still asks', async () => {
+    const r = await restaurant();
+    const { session_id } = await r.order('1', [
+      ['Paneer Tikka', 1],
+      ['Dal Makhani', 1],
+    ]);
+    const { bills } = await ok(r.bill(session_id));
+    const bill: Bill = bills[0];
+    const dal = bill.items.find((i) => i.description === 'Dal Makhani')?.id;
+    const credit = () =>
+      r.till.post(`/bills/${bill.id}/credit-notes`, {
+        reason: 'No dal',
+        items: [{ bill_item_id: dal, quantity: 1 }],
+        approval: r.approval,
+      });
+    expect(await credit()).toMatchObject({ code: 'USE_VOID' });
+    // 280 + 360 + 5%: 672. Half paid by UPI, then the dal (378) given back without a refund.
+    await ok(r.pay(bill.id, { method: 'upi', amount_paise: 20000 }));
+    const { bill: after } = await ok(credit());
+    expect(after).toMatchObject({ total_paise: 67200, credited_paise: 37800, paid_paise: 20000, due_paise: 9400 });
+    // The database agrees: the bill asks for 94.00 more, not 472.00.
+    expect(await r.pay(bill.id, { method: 'upi', amount_paise: 9401 })).toMatchObject({ code: 'BILL_OVERPAID' });
+    await expect(
+      db.query(
+        `insert into app.payments (id, restaurant_id, branch_id, bill_id, method, status, verification, amount_paise,
+           recorded_by_staff_id, idempotency_key, business_date, succeeded_at)
+         select gen_random_uuid(), restaurant_id, branch_id, id, 'upi', 'succeeded', 'staff', 9401,
+           issued_by_staff_id, gen_random_uuid(), business_date, now() from app.bills where id = $1`,
+        [bill.id],
+      ),
+    ).rejects.toThrow('BILL_OVERPAID');
+    const last = await ok(r.pay(bill.id, { method: 'upi', amount_paise: 9400 }));
+    expect(last).toMatchObject({ closed: true, bill: { due_paise: 0 } });
+  });
+});
+
+describe('the guest’s copy', () => {
+  it('shares a link that shows the printed bill and its credit notes, as a page and a PDF', async () => {
+    const r = await restaurant();
+    await ok(r.till.post('/shifts', { opening_float_paise: 0 }));
+    const { session_id } = await r.order('1', [
+      ['Paneer Tikka', 1],
+      ['Butter Naan', 2],
+    ]);
+    const bill: Bill = (await ok(r.bill(session_id))).bills[0];
+    const share = await ok(r.till.post(`/bills/${bill.id}/share`, { phone: '+91 98765-43210' }));
+    const token = share.url.split('/r/')[1];
+    expect(share.url).toMatch(/\/r\/[\w-]{43}$/);
+    expect(share.whatsapp_text).toContain(`Bill ${bill.doc_number}, ₹420`);
+    expect(share.whatsapp_url).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);
+    expect(await r.till.post(`/bills/${bill.id}/share`, { phone: '12345' })).toMatchObject({ status: 400 });
+
+    // Anyone with the link, signed in or not, sees this bill and nothing else.
+    const guest = server.client();
+    const receipt = await ok(guest.get(`/public/receipts/${token}`));
+    expect(receipt).toMatchObject({ doc_number: bill.doc_number, total_paise: 42000 });
+    const text = receipt.lines.map((l: { text?: string; right?: string }) => `${l.text ?? ''} ${l.right ?? ''}`);
+    expect(text).toEqual(expect.arrayContaining(['TAX INVOICE ', '2 x Butter Naan 120.00', 'TOTAL Rs 420.00']));
+
+    // A naan comes back: the receipt shows the credit note under the bill.
+    const pay = await ok(r.pay(bill.id, { method: 'cash', amount_paise: 42000, cash_tendered_paise: 42000 }));
+    const naan = pay.bill.items.find((i: { description: string }) => i.description === 'Butter Naan').id;
+    await ok(
+      r.till.post(`/bills/${bill.id}/credit-notes`, {
+        reason: 'Burnt',
+        items: [{ bill_item_id: naan, quantity: 1 }],
+        refund_payment_id: pay.bill.payments[0].id,
+        approval: r.approval,
+      }),
+    );
+    const after = await ok(guest.get(`/public/receipts/${token}`));
+    const lines = after.lines.map((l: { text?: string; right?: string }) => `${l.text ?? ''} ${l.right ?? ''}`);
+    expect(lines).toEqual(expect.arrayContaining(['CREDIT NOTE ', 'CREDIT Rs 63.00', 'Refunded by CASH 63.00']));
+
+    const pdf = await server.app.inject({ method: 'GET', url: `/v1/public/receipts/${token}/pdf` });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 8).toString()).toBe('%PDF-1.4');
+    expect(pdf.rawPayload.toString('latin1')).toContain('(TOTAL');
+    expect(pdf.rawPayload.toString('latin1')).toContain('CREDIT NOTE');
+
+    // A wrong or a voided bill's link shows nothing.
+    expect(await guest.get(`/public/receipts/${'x'.repeat(43)}`)).toMatchObject({ status: 404 });
+    const second = await r.order('2', [['Dal Makhani', 1]]);
+    const other: Bill = (await ok(r.bill(second.session_id))).bills[0];
+    const link = (await ok(r.till.post(`/bills/${other.id}/share`, {}))).url.split('/r/')[1];
+    await ok(r.owner.post(`/bills/${other.id}/void`, { reason: 'Wrong table' }));
+    expect(await guest.get(`/public/receipts/${link}`)).toMatchObject({ status: 404, code: 'RECEIPT_NOT_FOUND' });
+  });
+});
+
 describe('the database refuses what the code must never do', () => {
   it('keeps an issued bill as it was, and money received as it was', async () => {
     const r = await restaurant();

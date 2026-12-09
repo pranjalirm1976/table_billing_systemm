@@ -103,13 +103,13 @@ test('a waiter takes orders, takes a dish back, moves and joins tables', async (
   await picture(owner, '72-till-table');
   await owner.getByRole('button', { name: 'Send 2 dishes · ₹330' }).click();
   await expect(owner.getByText('Running total')).toBeVisible();
-  await expect(owner.getByRole('complementary').getByText('₹760')).toBeVisible();
+  await expect(owner.getByRole('complementary').getByText('₹760', { exact: true })).toBeVisible();
 
   // ── A dish goes back: free while fresh, a manager's PIN later ──
   await waiter.getByRole('button', { name: 'Cancel Butter Naan' }).first().click();
   await waiter.getByRole('dialog').getByLabel('Ordered by mistake').check();
   await waiter.getByRole('dialog').getByRole('button', { name: 'Cancel 1 × Butter Naan' }).click();
-  await expect(owner.getByRole('complementary').getByText('₹700')).toBeVisible({ timeout: 3000 });
+  await expect(owner.getByRole('complementary').getByText('₹700', { exact: true })).toBeVisible({ timeout: 3000 });
   await agePlacedOrders(branchId);
   await waiter.getByRole('button', { name: 'Cancel Jeera Rice' }).click();
   const dialog = waiter.getByRole('dialog');
@@ -123,7 +123,7 @@ test('a waiter takes orders, takes a dish back, moves and joins tables', async (
   await dialog.getByLabel('Manager’s PIN').fill('5937');
   await picture(waiter, '73-phone-cancel-pin');
   await dialog.getByRole('button', { name: 'Cancel 1 × Jeera Rice' }).click();
-  await expect(owner.getByRole('complementary').getByText('₹550')).toBeVisible({ timeout: 3000 });
+  await expect(owner.getByRole('complementary').getByText('₹550', { exact: true })).toBeVisible({ timeout: 3000 });
   await expect(waiter.getByText('1 cancelled: Took too long')).toBeVisible();
   await picture(waiter, '74-phone-cancelled');
 

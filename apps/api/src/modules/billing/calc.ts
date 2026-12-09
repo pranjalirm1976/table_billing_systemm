@@ -177,6 +177,7 @@ export function view(part: Part, totals: BillTotals, docType: DocumentType): Bil
       gross_paise: l.gross_paise,
       discount_paise: l.discount_paise,
       taxable_paise: l.taxable_paise,
+      credited_quantity: 0,
     })),
     taxes: mergeTaxes(totals.taxes),
     items_paise: totals.items_paise,

@@ -1,32 +1,46 @@
 // Bills, payments and cash shifts. Money rules live in three places on purpose: the
 // shared calculation (packages/domain), these routes, and the database's own guards.
+
+import { randomUUID } from 'node:crypto';
 import {
   type Bill,
   type BillPreview,
+  type BillShare,
   billPreviewBody,
+  billsQuery,
   cashMovementBody,
   closeSessionBody,
   closeShiftBody,
+  creditNoteBody,
+  creditPreviewBody,
   idParams,
   issueBillsBody,
   openShiftBody,
+  type PrintLine,
   paymentBody,
+  qrParams,
+  type Receipt,
+  refundBody,
   type SessionBills,
+  shareBillBody,
   voidBillBody,
 } from '@pos/contracts';
+import { type CreditableItem, type CreditableTax, CreditProblem, creditNote } from '@pos/domain';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
 import type { Tx } from '../../db/index.ts';
+import { withResolvedTenant } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
 import { AppError, found } from '../../http/errors.ts';
-import { type StaffContext, staffRoute } from '../../http/routes.ts';
+import { publicRoute, type StaffContext, staffRoute } from '../../http/routes.ts';
 import { requireBranch, type StaffAuth } from '../../http/session.ts';
 import { endVisit, lockVisits, requireLive } from '../floor/index.ts';
 import { queueJob } from '../kitchen/index.ts';
-import { openLines, type Seller, view } from './calc.ts';
-import { checkDiscount, issue, plan, reopenIfUnbilled } from './issue.ts';
+import { financialYear, openLines, type Seller, sellerOf, view } from './calc.ts';
+import { checkDiscount, issue, plan, reopenIfUnbilled, takeNumber } from './issue.ts';
 import { loadShifts, noShift, openShiftOf, outstanding } from './payments.ts';
-import { billLines, loadBills } from './read.ts';
+import { receiptPdf } from './pdf.ts';
+import { billLines, creditNoteLines, loadBills, type StoredCreditTax } from './read.ts';
 
 export { outstanding } from './payments.ts';
 
@@ -105,6 +119,41 @@ export function billingRoutes(app: FastifyInstance, deps: Deps) {
         unbilled_items: open.reduce((a, l) => a + l.open, 0),
         unbilled_paise: open.reduce((a, l) => a + l.open * l.unit_price_paise, 0),
       };
+    },
+  });
+
+  // Find a bill to print again or give money back: a day's bills, or one by its number.
+  staffRoute(app, deps, {
+    method: 'GET',
+    url: '/bills',
+    access: 'bills.create',
+    query: billsQuery,
+    handler: async ({ tx, auth, query }) => {
+      requireBranch(auth, query.branch_id);
+      let find = tx
+        .selectFrom('bills')
+        .where('branch_id', '=', query.branch_id)
+        .where('status', '<>', 'draft')
+        .orderBy('issued_at', 'desc')
+        .limit(300)
+        .select('id');
+      if (query.number) {
+        // The full number, or only its last digits as people read them out: "bill 42".
+        const digits = /^\d+$/.test(query.number) ? query.number.padStart(6, '0') : null;
+        find = find.where((eb) =>
+          digits ? eb('doc_number', 'like', `%/${digits}`) : eb('doc_number', '=', query.number ?? ''),
+        );
+      } else {
+        find = find.where(
+          'business_date',
+          '=',
+          query.date ??
+            sql<string>`(select app.business_date(now(), b.timezone, b.business_day_start)
+              from app.branches b where b.id = ${query.branch_id})`,
+        );
+      }
+      const ids = (await find.execute()).map((r) => r.id);
+      return { bills: (await loadBills(tx, { ids })).reverse() };
     },
   });
 
@@ -312,6 +361,272 @@ export function billingRoutes(app: FastifyInstance, deps: Deps) {
     },
   });
 
+  // ── The guest's copy: a link, a PDF, a WhatsApp message ─────────────────────
+  // The link is the receipt. Anyone holding it can read that one bill and nothing else;
+  // it stops working when the bill is voided.
+
+  staffRoute(app, deps, {
+    method: 'POST',
+    url: '/bills/:id/share',
+    access: 'bills.create',
+    params: idParams,
+    body: shareBillBody,
+    handler: async ({ tx, auth, params, body }): Promise<BillShare> => {
+      const bill = await billFor(tx, auth, params.id);
+      if (bill.status !== 'issued') throw new AppError(409, 'BILL_IS_VOID', 'This bill was voided.');
+      const row = await tx
+        .selectFrom('bills')
+        .where('id', '=', bill.id)
+        .select(['public_token', 'seller_snapshot'])
+        .executeTakeFirstOrThrow();
+      const url = `${deps.config.GUEST_URL}/r/${row.public_token}`;
+      const seller = row.seller_snapshot as Seller;
+      const text = [
+        seller.restaurant,
+        `Bill ${bill.doc_number}, ${rupees(bill.total_paise)}`,
+        `Your receipt: ${url}`,
+        'Thank you for visiting.',
+      ].join('\n');
+      const phone = body.phone ? `91${body.phone.slice(-10)}` : '';
+      return {
+        url,
+        pdf_url: `${url.replace('/r/', '/v1/public/receipts/')}/pdf`,
+        whatsapp_text: text,
+        whatsapp_url: `https://wa.me/${phone}?text=${encodeURIComponent(text)}`,
+      };
+    },
+  });
+
+  staffRoute(app, deps, {
+    method: 'GET',
+    url: '/bills/:id/pdf',
+    access: 'bills.create',
+    params: idParams,
+    handler: async ({ tx, auth, params, reply }) => {
+      const bill = await billFor(tx, auth, params.id);
+      const receipt = await receiptOf(tx, bill.id, '');
+      reply.type('application/pdf').header('Content-Disposition', `inline; filename="${fileName(bill.doc_number)}"`);
+      return receiptPdf(receipt.lines);
+    },
+  });
+
+  const readReceipt = (token: string) =>
+    withResolvedTenant(
+      deps.db,
+      async (tx) =>
+        (await sql<{ bill_id: string; restaurant_id: string }>`select * from app.resolve_receipt(${token})`.execute(tx))
+          .rows[0],
+      (tx, found) => receiptOf(tx, found.bill_id, `/v1/public/receipts/${token}/pdf`),
+    );
+  const gone = () => new AppError(404, 'RECEIPT_NOT_FOUND', 'This receipt does not exist, or the bill was replaced.');
+
+  publicRoute(app, {
+    method: 'GET',
+    url: '/public/receipts/:token',
+    access: 'public',
+    limit: { max: 30 },
+    params: qrParams,
+    handler: async ({ params, reply }): Promise<Receipt> => {
+      const receipt = await readReceipt(params.token);
+      if (!receipt) throw gone();
+      reply.header('Cache-Control', 'private, no-cache');
+      return receipt;
+    },
+  });
+
+  publicRoute(app, {
+    method: 'GET',
+    url: '/public/receipts/:token/pdf',
+    access: 'public',
+    limit: { max: 30 },
+    params: qrParams,
+    handler: async ({ params, reply }) => {
+      const receipt = await readReceipt(params.token);
+      if (!receipt) throw gone();
+      reply
+        .type('application/pdf')
+        .header('Cache-Control', 'private, no-cache')
+        .header('Content-Disposition', `inline; filename="${fileName(receipt.doc_number)}"`);
+      return receiptPdf(receipt.lines);
+    },
+  });
+
+  // ── Giving money back ─────────────────────────────────────────────────────
+  // A paid bill is never changed or voided. A credit note gives back dishes with their tax,
+  // under its own number, and the money goes back from one of the bill's payments.
+
+  staffRoute(app, deps, {
+    method: 'POST',
+    url: '/bills/:id/credit-preview',
+    access: 'payments.record',
+    params: idParams,
+    body: creditPreviewBody,
+    handler: async ({ tx, auth, params, body }) => {
+      const bill = await billFor(tx, auth, params.id);
+      return { credit: await creditTotals(tx, bill, body.items) };
+    },
+  });
+
+  staffRoute(app, deps, {
+    method: 'POST',
+    url: '/bills/:id/credit-notes',
+    access: 'payments.record',
+    approval: 'payments.refund',
+    params: idParams,
+    body: creditNoteBody,
+    handler: async ({ tx, auth, params, body, audit, emit, approverId }) => {
+      needsRefundRight(auth, approverId);
+      const { bill, visit, branchId } = await lockBill(tx, auth, params.id);
+      if (bill.status !== 'issued') throw new AppError(409, 'BILL_IS_VOID', 'This bill was voided.');
+      if (bill.paid_paise === 0 && bill.credited_paise === 0) {
+        throw new AppError(409, 'USE_VOID', 'Nobody has paid this bill yet. Void it instead.');
+      }
+      const totals = await creditTotals(tx, bill, body.items);
+      const payment = body.refund_payment_id
+        ? refundablePayment(bill, body.refund_payment_id, totals.total_paise)
+        : null;
+      const shift = payment?.method === 'cash' ? await cashShift(tx, auth, branchId) : null;
+
+      const series = await tx
+        .selectFrom('bills as b')
+        .innerJoin('invoice_series as s', 's.id', 'b.series_id')
+        .where('b.id', '=', bill.id)
+        .select('s.tax_registration_id')
+        .executeTakeFirstOrThrow();
+      const { seller, businessDate } = await sellerOf(tx, branchId);
+      const number = await takeNumber(tx, {
+        restaurantId: auth.restaurantId,
+        registrationId: series.tax_registration_id,
+        branchId,
+        deviceId: auth.deviceId,
+        docType: 'credit_note',
+        year: financialYear(businessDate),
+      });
+      const id = randomUUID();
+      await tx
+        .insertInto('credit_notes')
+        .values({
+          id,
+          restaurant_id: auth.restaurantId,
+          branch_id: branchId,
+          bill_id: bill.id,
+          series_id: number.seriesId,
+          doc_seq: number.doc_seq,
+          doc_number: number.doc_number,
+          reason: body.reason,
+          taxable_paise: totals.taxable_paise,
+          tax_paise: totals.tax_paise,
+          round_off_paise: totals.round_off_paise,
+          total_paise: totals.total_paise,
+          taxes: JSON.stringify(totals.taxes),
+          business_date: businessDate,
+          issued_by_staff_id: auth.staffId,
+        })
+        .execute();
+      await tx
+        .insertInto('credit_note_items')
+        .values(totals.items.map((i) => ({ restaurant_id: auth.restaurantId, credit_note_id: id, ...i })))
+        .execute();
+      if (payment) {
+        await insertRefund(tx, auth, approverId, {
+          branchId,
+          payment,
+          creditNoteId: id,
+          amount: totals.total_paise,
+          reason: body.reason,
+          shiftId: shift?.id ?? null,
+          businessDate,
+        });
+      }
+      await audit({
+        action: 'credit_note.issued',
+        entity_type: 'bill',
+        entity_id: bill.id,
+        after: {
+          number: number.doc_number,
+          against: bill.doc_number,
+          total_paise: totals.total_paise,
+          reason: body.reason,
+          ...(payment ? { refunded_by: payment.method } : {}),
+          ...(approverId ? { approved_by: approverId } : {}),
+        },
+      });
+      const after = found((await loadBills(tx, { ids: [bill.id] }))[0], 'This bill');
+      const note = after.credit_notes.find((c) => c.id === id);
+      if (body.print && note) {
+        await printTo(
+          tx,
+          branchId,
+          'bill',
+          bill.id,
+          creditNoteLines(after, note, seller, after.refunds.find((r) => r.credit_note_id === id) ?? null),
+        );
+      }
+      emit(branchId, 'bill.credited', bill.id, visit?.id ?? null);
+      if (visit) await closeIfSettled({ tx, auth, emit }, visit);
+      return { bill: after, credit_note: note };
+    },
+  });
+
+  staffRoute(app, deps, {
+    method: 'POST',
+    url: '/payments/:id/refunds',
+    access: 'payments.record',
+    approval: 'payments.refund',
+    params: idParams,
+    body: refundBody,
+    handler: async ({ tx, auth, params, body, audit, emit, approverId }) => {
+      needsRefundRight(auth, approverId);
+      const row = found(
+        await tx.selectFrom('payments').where('id', '=', params.id).select('bill_id').executeTakeFirst(),
+        'This payment',
+      );
+      const { bill, visit, branchId } = await lockBill(tx, auth, row.bill_id);
+      const payment = found(
+        bill.payments.find((p) => p.id === params.id),
+        'This payment',
+      );
+      // Money paid twice can go back as it is. Anything else needs a credit note first, so the
+      // tax comes back with it; then only what that note left owed.
+      if (!payment.is_excess && body.amount_paise > bill.refund_due_paise) {
+        throw new AppError(
+          409,
+          bill.refund_due_paise ? 'REFUND_EXCEEDS_OWED' : 'NEEDS_CREDIT_NOTE',
+          bill.refund_due_paise
+            ? `Only ${rupees(bill.refund_due_paise)} is owed to the guest.`
+            : 'Give the dishes back with a credit note. The money goes back with it.',
+        );
+      }
+      refundablePayment(bill, payment.id, body.amount_paise);
+      const shift = payment.method === 'cash' ? await cashShift(tx, auth, branchId) : null;
+      const { businessDate } = await sellerOf(tx, branchId);
+      await insertRefund(tx, auth, approverId, {
+        branchId,
+        payment,
+        creditNoteId: payment.is_excess ? null : (bill.credit_notes.at(-1)?.id ?? null),
+        amount: body.amount_paise,
+        reason: body.reason,
+        shiftId: shift?.id ?? null,
+        businessDate,
+      });
+      await audit({
+        action: 'refund.recorded',
+        entity_type: 'bill',
+        entity_id: bill.id,
+        after: {
+          number: bill.doc_number,
+          method: payment.method,
+          amount_paise: body.amount_paise,
+          reason: body.reason,
+          ...(approverId ? { approved_by: approverId } : {}),
+        },
+      });
+      emit(branchId, 'bill.credited', bill.id, visit?.id ?? null);
+      if (visit) await closeIfSettled({ tx, auth, emit }, visit);
+      return { bill: (await loadBills(tx, { ids: [bill.id] }))[0] };
+    },
+  });
+
   // ── Cash shifts ───────────────────────────────────────────────────────────
 
   staffRoute(app, deps, {
@@ -417,7 +732,13 @@ export function billingRoutes(app: FastifyInstance, deps: Deps) {
     params: idParams,
     handler: async ({ tx, auth, params }) => {
       requireBranch(auth, params.id);
-      const ids = await tx.selectFrom('cash_shifts').where('branch_id', '=', params.id).select('id').execute();
+      const ids = await tx
+        .selectFrom('cash_shifts')
+        .where('branch_id', '=', params.id)
+        .orderBy('opened_at', 'desc')
+        .limit(60)
+        .select('id')
+        .execute();
       return { shifts: ids.length ? await loadShifts(tx, { ids: ids.map((r) => r.id) }) : [] };
     },
   });
@@ -495,15 +816,185 @@ async function closeIfSettled(
 
 /** Sends a bill to every bill printer of its branch. False when there is none. */
 async function printBill(tx: Tx, bill: Bill, seller: Seller) {
+  const branch = await tx.selectFrom('bills').where('id', '=', bill.id).select('branch_id').executeTakeFirstOrThrow();
+  return printTo(tx, branch.branch_id, 'bill', bill.id, billLines(bill, seller, new Date(bill.issued_at)));
+}
+
+/** Sends lines to every bill printer of a branch. False when there is none. */
+async function printTo(tx: Tx, branchId: string, kind: 'bill' | 'receipt', entityId: string, lines: PrintLine[]) {
   const printers = await tx
-    .selectFrom('printers as p')
-    .innerJoin('bills as b', 'b.branch_id', 'p.branch_id')
-    .where('b.id', '=', bill.id)
-    .where('p.station_id', 'is', null)
-    .where('p.is_active', '=', true)
-    .select(['p.id', 'p.restaurant_id', 'p.branch_id'])
+    .selectFrom('printers')
+    .where('branch_id', '=', branchId)
+    .where('station_id', 'is', null)
+    .where('is_active', '=', true)
+    .select(['id', 'restaurant_id', 'branch_id'])
     .execute();
-  const lines = billLines(bill, seller, new Date(bill.issued_at));
-  for (const printer of printers) await queueJob(tx, printer, 'bill', bill.id, lines);
+  for (const printer of printers) await queueJob(tx, printer, kind, entityId, lines);
   return printers.length > 0;
+}
+
+// ── Credit notes and refunds ────────────────────────────────────────────────
+
+/** Cashiers give money back only with a manager's PIN. */
+function needsRefundRight(auth: StaffAuth, approverId: string | null) {
+  if (!auth.permissions.has('payments.refund') && !approverId) {
+    throw new AppError(403, 'APPROVAL_REQUIRED', 'A manager confirms money given back with their PIN.');
+  }
+}
+
+const CREDIT_PROBLEMS = {
+  NOTHING_TO_CREDIT: 'Choose dishes that are worth something.',
+  CREDIT_TOO_MANY: 'More of a dish than is left on the bill.',
+  NOT_ON_BILL: 'That dish is not on this bill.',
+} as const;
+
+/** What this credit note gives back, from the bill and every earlier note on it. */
+async function creditTotals(tx: Tx, bill: Bill, take: { bill_item_id: string; quantity: number }[]) {
+  const [rows, earlier, taxes, notes] = await Promise.all([
+    tx
+      .selectFrom('bill_items')
+      .where('bill_id', '=', bill.id)
+      .select(['id', 'quantity', 'taxable_paise', 'tax_group_id'])
+      .execute(),
+    tx
+      .selectFrom('credit_note_items as ci')
+      .innerJoin('credit_notes as c', 'c.id', 'ci.credit_note_id')
+      .where('c.bill_id', '=', bill.id)
+      .groupBy('ci.bill_item_id')
+      .select([
+        'ci.bill_item_id',
+        sql<number>`sum(ci.quantity)::int`.as('quantity'),
+        sql<string>`sum(ci.taxable_paise)`.as('taxable'),
+      ])
+      .execute(),
+    tx
+      .selectFrom('bill_taxes')
+      .where('bill_id', '=', bill.id)
+      .select(['tax_group_id', 'component', 'rate_bps', 'taxable_paise', 'amount_paise'])
+      .execute(),
+    tx
+      .selectFrom('credit_notes')
+      .where('bill_id', '=', bill.id)
+      .select(['taxes', 'round_off_paise', 'total_paise'])
+      .execute(),
+  ]);
+  const given = notes.flatMap((c) => c.taxes as StoredCreditTax[]);
+  const items: CreditableItem[] = rows.map((r) => {
+    const before = earlier.find((e) => e.bill_item_id === r.id);
+    return {
+      id: r.id,
+      quantity: r.quantity,
+      taxable_paise: Number(r.taxable_paise),
+      tax_group_id: r.tax_group_id,
+      credited_quantity: before?.quantity ?? 0,
+      credited_taxable_paise: Number(before?.taxable ?? 0),
+    };
+  });
+  const creditable: CreditableTax[] = taxes.map((t) => ({
+    tax_group_id: t.tax_group_id,
+    component: t.component,
+    rate_bps: t.rate_bps,
+    taxable_paise: Number(t.taxable_paise),
+    amount_paise: Number(t.amount_paise),
+    credited_paise: given
+      .filter((g) => g.tax_group_id === t.tax_group_id && g.component === t.component)
+      .reduce((a, g) => a + g.amount_paise, 0),
+  }));
+  try {
+    return creditNote({
+      items,
+      taxes: creditable,
+      roundOffPaise: bill.round_off_paise,
+      creditedRoundOffPaise: notes.reduce((a, c) => a + c.round_off_paise, 0),
+      billTotalPaise: bill.total_paise,
+      creditedTotalPaise: notes.reduce((a, c) => a + Number(c.total_paise), 0),
+      take,
+    });
+  } catch (problem) {
+    if (problem instanceof CreditProblem) throw new AppError(409, problem.code, CREDIT_PROBLEMS[problem.code]);
+    throw problem;
+  }
+}
+
+/** A payment of this bill that still has this much to give back, confirmed by a person. */
+function refundablePayment(bill: Bill, paymentId: string, amount: number) {
+  const payment = bill.payments.find((p) => p.id === paymentId && p.status === 'succeeded');
+  if (!payment) throw new AppError(409, 'NOT_THIS_BILL', 'That payment is not on this bill.');
+  if (payment.verification === 'gateway') {
+    throw new AppError(409, 'GATEWAY_REFUND', 'Online payments are refunded through the payment gateway.');
+  }
+  if (amount > payment.refundable_paise) {
+    throw new AppError(
+      409,
+      'REFUND_EXCEEDS_PAYMENT',
+      `Only ${rupees(payment.refundable_paise)} of that payment is left to give back.`,
+    );
+  }
+  return payment;
+}
+
+/** Cash goes back out of this till's open drawer, so the count stays right. */
+async function cashShift(tx: Tx, auth: StaffAuth, branchId: string) {
+  const shift = await openShiftOf(tx, auth);
+  if (!shift || shift.branch_id !== branchId) throw noShift();
+  return shift;
+}
+
+async function insertRefund(
+  tx: Tx,
+  auth: StaffAuth,
+  approverId: string | null,
+  r: {
+    branchId: string;
+    payment: { id: string; method: Bill['payments'][number]['method'] };
+    creditNoteId: string | null;
+    amount: number;
+    reason: string;
+    shiftId: string | null;
+    businessDate: string;
+  },
+) {
+  await tx
+    .insertInto('refunds')
+    .values({
+      id: randomUUID(),
+      restaurant_id: auth.restaurantId,
+      branch_id: r.branchId,
+      payment_id: r.payment.id,
+      credit_note_id: r.creditNoteId,
+      amount_paise: r.amount,
+      method: r.payment.method,
+      status: 'succeeded',
+      reason: r.reason,
+      shift_id: r.shiftId,
+      requested_by_staff_id: auth.staffId,
+      approved_by_staff_id: approverId ?? auth.staffId,
+      idempotency_key: randomUUID(),
+      business_date: r.businessDate,
+    })
+    .execute();
+}
+
+// ── Receipts ────────────────────────────────────────────────────────────────
+
+const fileName = (number: string) => `bill-${number.replaceAll('/', '-')}.pdf`;
+
+/** The bill as it was printed, then each credit note on it. */
+async function receiptOf(tx: Tx, billId: string, pdfUrl: string): Promise<Receipt> {
+  const bill = found((await loadBills(tx, { ids: [billId] }))[0], 'This bill');
+  const row = await tx.selectFrom('bills').where('id', '=', billId).select('seller_snapshot').executeTakeFirstOrThrow();
+  const seller = row.seller_snapshot as Seller;
+  const lines = billLines(bill, seller, new Date(bill.issued_at));
+  for (const note of bill.credit_notes) {
+    lines.push({ text: '' });
+    lines.push(...creditNoteLines(bill, note, seller, bill.refunds.find((r) => r.credit_note_id === note.id) ?? null));
+  }
+  return {
+    restaurant: seller.restaurant,
+    doc_number: bill.doc_number,
+    total_paise: bill.total_paise,
+    issued_at: bill.issued_at,
+    lines,
+    pdf_url: pdfUrl,
+  };
 }

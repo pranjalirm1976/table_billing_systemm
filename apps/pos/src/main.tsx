@@ -12,6 +12,7 @@ import {
 } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BillsPage } from './bills.tsx';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
 import { KitchenPage } from './kitchen.tsx';
@@ -26,6 +27,7 @@ import { QrSettings } from './settings-qr.tsx';
 import { TableSettings } from './settings-tables.tsx';
 import { TaxSettings } from './settings-tax.tsx';
 import { Loading, Shell } from './shell.tsx';
+import { ShiftPage } from './shift.tsx';
 import { SoldOutPage } from './sold-out.tsx';
 import { StaffPage } from './staff.tsx';
 import { TablePage } from './table.tsx';
@@ -68,6 +70,8 @@ const router = createRouter({
     page('/settings/printers', PrinterSettings),
     page('/staff', StaffPage),
     page('/history', HistoryPage),
+    page('/shift', ShiftPage),
+    page('/bills', BillsPage),
     page('/settings', SettingsPage),
   ]),
   defaultNotFoundComponent: () => <p>This page does not exist.</p>,

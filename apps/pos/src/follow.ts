@@ -12,14 +12,14 @@ export const AFFECTED: Record<string, string[]> = {
   'table.status_changed': ['floor'],
   'session.opened': ['floor'],
   // Joined and moved tables change the table names on orders too.
-  'session.changed': ['floor', 'orders', 'visit', 'history', 'kitchen'],
-  'session.moved': ['floor', 'orders', 'visit', 'history', 'kitchen'],
-  'session.merged': ['floor', 'orders', 'visit', 'history', 'kitchen'],
-  'session.closed': ['floor', 'orders', 'visit'],
+  'session.changed': ['floor', 'orders', 'visit', 'history', 'kitchen', 'bills', 'bill-preview'],
+  'session.moved': ['floor', 'orders', 'visit', 'history', 'kitchen', 'bills', 'bill-preview'],
+  'session.merged': ['floor', 'orders', 'visit', 'history', 'kitchen', 'bills', 'bill-preview'],
+  'session.closed': ['floor', 'orders', 'visit', 'bills', 'bill-preview'],
   'order.placed': ['orders', 'floor', 'visit'],
-  'order.confirmed': ['orders', 'floor', 'visit', 'history', 'popular', 'kitchen', 'printers'],
+  'order.confirmed': ['orders', 'floor', 'visit', 'history', 'popular', 'kitchen', 'printers', 'bills', 'bill-preview'],
   'order.rejected': ['orders', 'floor', 'visit', 'history'],
-  'order.item_cancelled': ['orders', 'floor', 'visit', 'history', 'kitchen', 'printers'],
+  'order.item_cancelled': ['orders', 'floor', 'visit', 'history', 'kitchen', 'printers', 'bills', 'bill-preview'],
   'service.requested': ['orders', 'floor'],
   'service.resolved': ['orders', 'floor'],
   'guest.moved': [], // only for guests' phones
@@ -28,6 +28,12 @@ export const AFFECTED: Record<string, string[]> = {
   // The kitchen's taps: the kitchen screen, the ready list and the dishes of a table.
   'ticket.changed': ['kitchen', 'orders', 'visit'],
   'printing.changed': ['printers'],
+  // Money: the table's bills, the floor (a paid table frees itself) and the drawer.
+  'bill.issued': ['bills', 'bill-preview', 'floor', 'visit'],
+  'bill.voided': ['bills', 'bill-preview', 'floor', 'visit'],
+  'payment.recorded': ['bills', 'floor', 'shift'],
+  'bill.credited': ['bills', 'floor', 'shift'],
+  'shift.changed': ['shift', 'shifts'],
   'printing.failed': ['printers'],
 };
 

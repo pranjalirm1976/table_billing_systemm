@@ -55,6 +55,8 @@ export function Shell() {
     { to: '/menu', label: 'Menu', show: can('menu.manage') },
     { to: '/sold-out', label: 'Sold out', show: can('menu.availability') },
     { to: '/staff', label: 'Staff', show: can('staff.manage') },
+    { to: '/bills', label: 'Bills', show: can('bills.create') },
+    { to: '/shift', label: 'Cash', show: can('shifts.operate') },
     { to: '/history', label: 'History', show: can('reports.view') },
     { to: '/settings', label: 'Settings', show: true },
   ].filter((l) => l.show);

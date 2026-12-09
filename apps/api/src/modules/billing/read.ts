@@ -1,10 +1,19 @@
 // Bills as screens and printers see them.
-import type { Bill, DocumentType, Payment, PrintLine } from '@pos/contracts';
+import type { Bill, CreditNote, DocumentType, Payment, PrintLine, Refund } from '@pos/contracts';
 import { sql } from 'kysely';
 import type { Tx } from '../../db/index.ts';
 import { tablesOf } from '../orders/index.ts';
 import type { Seller } from './calc.ts';
 import { mergeTaxes } from './calc.ts';
+
+/** A credit note's taxes, kept with it as printed: per tax group and component. */
+export type StoredCreditTax = {
+  tax_group_id: string;
+  component: string;
+  rate_bps: number;
+  taxable_paise: number;
+  amount_paise: number;
+};
 
 export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: string }): Promise<Bill[]> {
   let query = tx
@@ -43,7 +52,7 @@ export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: strin
     .execute();
   if (!bills.length) return [];
   const ids = bills.map((b) => b.id);
-  const [items, taxes, payments] = await Promise.all([
+  const [items, taxes, payments, notes, noteItems, refunds] = await Promise.all([
     tx
       .selectFrom('bill_items')
       .where('bill_id', 'in', ids)
@@ -85,6 +94,52 @@ export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: strin
         'p.created_at',
       ])
       .execute(),
+    tx
+      .selectFrom('credit_notes as c')
+      .leftJoin('staff_members as s', 's.id', 'c.issued_by_staff_id')
+      .where('c.bill_id', 'in', ids)
+      .orderBy('c.issued_at')
+      .select([
+        'c.id',
+        'c.bill_id',
+        'c.doc_number',
+        'c.reason',
+        'c.issued_at',
+        's.display_name as issued_by',
+        'c.taxes',
+        'c.taxable_paise',
+        'c.tax_paise',
+        'c.round_off_paise',
+        'c.total_paise',
+      ])
+      .execute(),
+    tx
+      .selectFrom('credit_note_items as ci')
+      .innerJoin('credit_notes as c', 'c.id', 'ci.credit_note_id')
+      .innerJoin('bill_items as bi', 'bi.id', 'ci.bill_item_id')
+      .where('c.bill_id', 'in', ids)
+      .orderBy('ci.id')
+      .select(['ci.credit_note_id', 'ci.bill_item_id', 'bi.description', 'ci.quantity', 'ci.taxable_paise'])
+      .execute(),
+    tx
+      .selectFrom('refunds as r')
+      .innerJoin('payments as p', 'p.id', 'r.payment_id')
+      .leftJoin('staff_members as s', 's.id', 'r.requested_by_staff_id')
+      .where('p.bill_id', 'in', ids)
+      .where('r.status', 'not in', ['failed', 'cancelled'])
+      .orderBy('r.created_at')
+      .select([
+        'r.id',
+        'p.bill_id',
+        'r.payment_id',
+        'r.credit_note_id',
+        'r.method',
+        'r.amount_paise',
+        'r.reason',
+        's.display_name as by',
+        'r.created_at',
+      ])
+      .execute(),
   ]);
   // Items keep the order of the dishes on the order, which is the order they were inserted.
   const order = await tx
@@ -98,7 +153,18 @@ export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: strin
   const n = Number;
   return bills.map((b) => {
     const own = payments.filter((p) => p.bill_id === b.id);
-    const paid = own.filter((p) => p.status === 'succeeded' && !p.is_excess).reduce((a, p) => a + n(p.amount_paise), 0);
+    const back = refunds.filter((r) => r.bill_id === b.id);
+    const refundedFrom = (paymentId: string) =>
+      back.filter((r) => r.payment_id === paymentId).reduce((a, r) => a + n(r.amount_paise), 0);
+    const counted = own.filter((p) => p.status === 'succeeded' && !p.is_excess);
+    // Kept: paid less what was handed back from those same payments.
+    const paid = counted.reduce((a, p) => a + n(p.amount_paise) - refundedFrom(p.id), 0);
+    const refunded = counted.reduce((a, p) => a + refundedFrom(p.id), 0);
+    const mine = notes.filter((c) => c.bill_id === b.id);
+    const credited = mine.reduce((a, c) => a + n(c.total_paise), 0);
+    const owed = b.status === 'issued' ? n(b.total_paise) - credited - paid : 0;
+    const creditedOf = (billItemId: string) =>
+      noteItems.filter((ci) => ci.bill_item_id === billItemId).reduce((a, ci) => a + ci.quantity, 0);
     return {
       id: b.id,
       status: b.status as 'issued' | 'void',
@@ -123,6 +189,7 @@ export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: strin
           gross_paise: n(i.gross_paise),
           discount_paise: n(i.discount_paise),
           taxable_paise: n(i.taxable_paise),
+          credited_quantity: creditedOf(i.id),
         })),
       taxes: mergeTaxes(
         taxes
@@ -141,7 +208,10 @@ export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: strin
       round_off_paise: b.round_off_paise,
       total_paise: n(b.total_paise),
       paid_paise: paid,
-      due_paise: b.status === 'issued' ? n(b.total_paise) - paid : 0,
+      due_paise: Math.max(owed, 0),
+      credited_paise: credited,
+      refunded_paise: refunded,
+      refund_due_paise: Math.max(-owed, 0),
       payments: own.map(
         (p): Payment => ({
           id: p.id,
@@ -154,6 +224,42 @@ export async function loadBills(tx: Tx, where: { ids?: string[]; visitId?: strin
           reference: p.reference,
           recorded_by: p.recorded_by,
           created_at: new Date(p.created_at).toISOString(),
+          is_excess: p.is_excess,
+          refundable_paise: p.status === 'succeeded' ? n(p.amount_paise) + n(p.tip_paise) - refundedFrom(p.id) : 0,
+        }),
+      ),
+      credit_notes: mine.map(
+        (c): CreditNote => ({
+          id: c.id,
+          doc_number: c.doc_number,
+          reason: c.reason,
+          issued_at: new Date(c.issued_at).toISOString(),
+          issued_by: c.issued_by,
+          items: noteItems
+            .filter((ci) => ci.credit_note_id === c.id)
+            .map((ci) => ({
+              bill_item_id: ci.bill_item_id,
+              description: ci.description,
+              quantity: ci.quantity,
+              taxable_paise: n(ci.taxable_paise),
+            })),
+          taxes: mergeTaxes(c.taxes as StoredCreditTax[]),
+          taxable_paise: n(c.taxable_paise),
+          tax_paise: n(c.tax_paise),
+          round_off_paise: c.round_off_paise,
+          total_paise: n(c.total_paise),
+        }),
+      ),
+      refunds: back.map(
+        (r): Refund => ({
+          id: r.id,
+          payment_id: r.payment_id,
+          credit_note_id: r.credit_note_id,
+          method: r.method,
+          amount_paise: n(r.amount_paise),
+          reason: r.reason,
+          by: r.by,
+          created_at: new Date(r.created_at).toISOString(),
         }),
       ),
       void_reason: b.void_reason,
@@ -234,5 +340,46 @@ export function billLines(bill: Bill, seller: Seller, at: Date): PrintLine[] {
   }
   if (bill.doc_type === 'receipt') lines.push({ text: 'No GST charged.' });
   lines.push({ text: 'Thank you', center: true });
+  return lines;
+}
+
+/** The credit note on paper: which bill it corrects, what goes back, and why. */
+export function creditNoteLines(bill: Bill, note: CreditNote, seller: Seller, refund: Refund | null): PrintLine[] {
+  const at = new Date(note.issued_at);
+  const lines: PrintLine[] = [
+    { text: seller.restaurant, big: true, bold: true, center: true },
+    ...(seller.legal_name !== seller.restaurant ? [{ text: seller.legal_name, center: true }] : []),
+    ...(seller.address ? [{ text: seller.address, center: true }] : []),
+    ...(seller.gstin ? [{ text: `GSTIN ${seller.gstin}`, center: true }] : []),
+    { rule: true },
+    { text: 'CREDIT NOTE', bold: true, center: true },
+    { text: `No ${note.doc_number}`, right: at.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) },
+    {
+      text: `Against ${bill.doc_number}`,
+      right: new Date(bill.issued_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }),
+    },
+  ];
+  if (bill.buyer_name) lines.push({ text: `To ${bill.buyer_name}` });
+  if (bill.buyer_gstin) lines.push({ text: `GSTIN ${bill.buyer_gstin}` });
+  lines.push({ text: `Reason: ${note.reason}` });
+  lines.push({ rule: true });
+  for (const item of note.items) {
+    lines.push({ text: `${item.quantity} x ${item.description}`, right: amount(item.taxable_paise) });
+  }
+  lines.push({ rule: true });
+  if (bill.doc_type === 'tax_invoice') {
+    lines.push({ text: 'Taxable value', right: amount(note.taxable_paise) });
+    for (const tax of note.taxes) {
+      lines.push({
+        text: `${NAMES[tax.component] ?? tax.component} ${percent(tax.rate_bps)}`,
+        right: amount(tax.amount_paise),
+      });
+    }
+  }
+  if (note.round_off_paise) lines.push({ text: 'Round off', right: amount(note.round_off_paise) });
+  lines.push({ rule: true });
+  lines.push({ text: 'CREDIT', right: `Rs ${amount(note.total_paise)}`, big: true, bold: true });
+  if (refund) lines.push({ text: `Refunded by ${refund.method.toUpperCase()}`, right: amount(refund.amount_paise) });
+  lines.push({ rule: true });
   return lines;
 }
