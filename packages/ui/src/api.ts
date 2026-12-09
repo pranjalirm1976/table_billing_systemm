@@ -15,7 +15,12 @@ export class RequestError extends Error {
   /** Messages for single form fields, by field name. */
   get fields(): Record<string, string> {
     const list = (this.details as { fields?: { field: string; message: string }[] } | undefined)?.fields ?? [];
-    return Object.fromEntries(list.map((f) => [f.field, f.message]));
+    return Object.fromEntries(
+      list.flatMap((f) => [
+        [f.field, f.message],
+        [f.field.split('.').at(-1), f.message],
+      ]),
+    );
   }
 }
 
@@ -27,10 +32,11 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * key. The server recognises the key, so a retry never does anything twice. Sign-in
  * requests carry no key and are therefore not repeated.
  */
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, timeout = 15_000): Promise<T> {
   const repeatable = method !== 'POST' || !/^\/(auth\/(?!logout)|platform|device)/.test(path);
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const file = body instanceof Blob ? body : null;
+  if (body !== undefined) headers['Content-Type'] = file ? file.type : 'application/json';
   if (method === 'POST') headers['Idempotency-Key'] = crypto.randomUUID();
 
   for (let attempt = 1; ; attempt++) {
@@ -41,8 +47,8 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
         method,
         headers,
         credentials: 'include',
-        signal: AbortSignal.timeout(15_000),
-        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeout),
+        body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
       });
     } catch {
       if (!again) throw new RequestError(0, 'OFFLINE', 'No connection. Check the internet and try again.');
@@ -71,5 +77,6 @@ export const api = {
   post: <T = unknown>(path: string, body?: unknown) => send<T>('POST', path, body),
   put: <T = unknown>(path: string, body: unknown) => send<T>('PUT', path, body),
   patch: <T = unknown>(path: string, body: unknown) => send<T>('PATCH', path, body),
+  upload: <T>(path: string, file: Blob) => send<T>('POST', path, file, 60_000),
   delete: (path: string) => send<void>('DELETE', path),
 };

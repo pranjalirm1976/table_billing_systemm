@@ -124,7 +124,12 @@ export function staffRoutes(app: FastifyInstance, deps: Deps) {
         .where('id', '=', params.id)
         .execute();
       if (params.id !== auth.staffId) await revokeSessions(tx, params.id);
-      await audit({ action: 'staff.pin_changed', entity_type: 'staff_member', entity_id: params.id });
+      await audit({
+        action: 'staff.pin_changed',
+        entity_type: 'staff_member',
+        entity_id: params.id,
+        after: { name: staff.display_name },
+      });
     },
   });
 }

@@ -227,6 +227,169 @@ export function gstinCheckCharacter(gstin: string): string {
   return alphabet.charAt((36 - (sum % 36)) % 36);
 }
 
+// ── Menu ────────────────────────────────────────────────────────────────────
+const price = z
+  .number('Enter a price, like 280 or 99.50')
+  .int()
+  .min(0)
+  .max(100_000_00, 'The highest possible price is ₹1,00,000');
+const uniqueNames = <T extends { name: string }>(list: T[], ctx: z.RefinementCtx) => {
+  const seen = new Set<string>();
+  list.forEach(({ name }, i) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) ctx.addIssue({ code: 'custom', path: [i, 'name'], message: 'This name is used twice' });
+    seen.add(key);
+  });
+};
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Enter a time, like 18:30');
+const version = z.number().int().min(1);
+export const FOOD_TYPES = ['veg', 'non_veg', 'egg'] as const;
+
+export const categoryBody = z
+  .object({
+    name: text(80),
+    name_hi: optionalText(80),
+    tax_group_id: z.uuid().nullable(),
+    /** Both or neither. Until may be earlier than from: 22:00 to 02:00. */
+    serve_from: clock.nullable(),
+    serve_until: clock.nullable(),
+  })
+  .refine((c) => (c.serve_from === null) === (c.serve_until === null), {
+    message: 'Enter both times, or none',
+    path: ['serve_until'],
+  })
+  .refine((c) => c.serve_from === null || c.serve_from !== c.serve_until, {
+    message: 'The two times must differ',
+    path: ['serve_until'],
+  });
+const shortCode = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9-]{0,12}$/, 'Use up to 12 letters and digits')
+  .transform((v) => v || null)
+  .nullable();
+const variantName = text(40);
+export const dishBody = z.object({
+  category_id: z.uuid('Choose a category'),
+  name: text(120),
+  name_hi: optionalText(120),
+  description: optionalText(600),
+  food_type: z.enum(FOOD_TYPES, 'Choose one'),
+  short_code: shortCode,
+  /** Null: the category decides. */
+  tax_group_id: z.uuid().nullable(),
+  image_path: z.string().max(200).nullable(),
+  /** A dish without sizes has one variant called 'Regular'. The first one is preselected. */
+  variants: z
+    .array(z.object({ id: z.uuid().optional(), name: variantName, price_paise: price }))
+    .min(1, 'Enter a price')
+    .max(12)
+    .superRefine(uniqueNames),
+  modifier_group_ids: z.array(z.uuid()).max(12),
+  /** Where it is cooked in one branch. Null: the default station. */
+  station: z.object({ branch_id: z.uuid(), station_id: z.uuid().nullable() }).optional(),
+});
+export const dishUpdateBody = dishBody.extend({ version });
+const modifierGroupShape = z.object({
+  name: text(80),
+  min_select: z.number().int().min(0).max(20),
+  max_select: z.number().int().min(1).max(20),
+  options: z
+    .array(z.object({ id: z.uuid().optional(), name: text(60), price_paise: price }))
+    .min(1, 'Add at least one option')
+    .max(40)
+    .superRefine(uniqueNames),
+});
+const selectable = (g: z.output<typeof modifierGroupShape>, ctx: z.RefinementCtx) => {
+  if (g.min_select > g.max_select)
+    ctx.addIssue({ code: 'custom', path: ['max_select'], message: 'This is less than the minimum' });
+  if (g.max_select > g.options.length)
+    ctx.addIssue({ code: 'custom', path: ['max_select'], message: 'There are fewer options than this' });
+};
+export const modifierGroupBody = modifierGroupShape.superRefine(selectable);
+export const modifierGroupUpdateBody = modifierGroupShape.extend({ version }).superRefine(selectable);
+export const menuQuery = z.object({ branch_id: z.uuid() });
+export const sortOrderBody = z.object({
+  kind: z.enum(['categories', 'dishes']),
+  ids: z.array(z.uuid()).min(1).max(1000),
+});
+export const categoryStationBody = z.object({ branch_id: z.uuid(), station_id: z.uuid().nullable() });
+export const availabilityBody = z.object({ state: z.enum(['available', 'sold_out_today', 'sold_out']) });
+export const availabilityParams = z.object({ id: z.uuid(), itemId: z.uuid() });
+export const importBody = z.object({
+  dishes: z
+    .array(
+      z.object({
+        category: text(80),
+        name: text(120),
+        name_hi: optionalText(120),
+        description: optionalText(600),
+        short_code: shortCode,
+        food_type: z.enum(FOOD_TYPES),
+        variants: z
+          .array(z.object({ name: variantName, price_paise: price }))
+          .min(1)
+          .max(12)
+          .superRefine(uniqueNames),
+      }),
+    )
+    .min(1)
+    .max(1000, 'Import at most 1,000 dishes at once'),
+});
+
+// ── Taxes ───────────────────────────────────────────────────────────────────
+const date = z.iso.date('Choose a date');
+export const taxRateBody = z.object({
+  /** GST is charged half as CGST and half as SGST. */
+  kind: z.enum(['gst', 'vat']),
+  rate_bps: z.number('Enter a rate, like 5 or 2.5').int().min(0).max(10_000, 'A rate is at most 100'),
+  effective_from: date,
+});
+export const taxGroupBody = z.object({
+  name: text(60),
+  hsn_sac: z
+    .string()
+    .trim()
+    .regex(/^(\d{4}|\d{6}|\d{8})?$/, 'An HSN or SAC code has 4, 6 or 8 digits')
+    .transform((v) => v || null)
+    .nullable(),
+});
+export const taxGroupCreateBody = taxGroupBody.extend({ rate: taxRateBody });
+export const taxGroupUpdateBody = taxGroupBody.partial().extend({ is_default: z.literal(true).optional() });
+
+// ── Kitchen stations ────────────────────────────────────────────────────────
+export const stationBody = z.object({
+  branch_id: z.uuid(),
+  name: text(40),
+  late_after_minutes: z.number('Enter minutes').int().min(1, 'At least 1 minute').max(240),
+});
+export const stationUpdateBody = stationBody
+  .omit({ branch_id: true })
+  .partial()
+  .extend({ is_default: z.literal(true).optional(), is_active: z.literal(false).optional() });
+
+// ── Tables ──────────────────────────────────────────────────────────────────
+const tableLabel = z.string().trim().min(1, 'Enter a name or number').max(12, 'At most 12 characters');
+const seats = z.number('Enter a number').int().min(1, 'At least 1').max(100);
+export const areaBody = z.object({ branch_id: z.uuid(), name: text(40) });
+export const areaUpdateBody = areaBody.omit({ branch_id: true });
+export const tablesCreateBody = z.object({
+  branch_id: z.uuid(),
+  area_id: z.uuid().nullable(),
+  seats,
+  labels: z.array(tableLabel).min(1).max(100, 'Add at most 100 tables at once'),
+});
+export const tableUpdateBody = z.object({
+  label: tableLabel.optional(),
+  seats: seats.optional(),
+  area_id: z.uuid().nullable().optional(),
+});
+export const MANUAL_STATUSES = ['none', 'reserved', 'cleaning', 'blocked'] as const;
+export const manualStatusBody = z.object({ status: z.enum(MANUAL_STATUSES) });
+const guestCount = z.number('Enter a number').int().min(1).max(200);
+export const seatBody = z.object({ guest_count: guestCount });
+export const sessionUpdateBody = z.object({ guest_count: guestCount });
+
 // ── Lists ───────────────────────────────────────────────────────────────────
 export const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -352,3 +515,68 @@ export type PlatformRestaurant = {
   current_period_end: string | null;
 };
 export type Plan = { key: string; name: string; monthly_paise: number; annual_paise: number };
+
+export type FoodType = (typeof FOOD_TYPES)[number];
+export type MenuCategory = {
+  id: string;
+  name: string;
+  name_hi: string | null;
+  tax_group_id: string | null;
+  serve_from: string | null;
+  serve_until: string | null;
+};
+export type Dish = {
+  id: string;
+  version: number;
+  category_id: string;
+  name: string;
+  name_hi: string | null;
+  description: string | null;
+  food_type: FoodType;
+  short_code: string | null;
+  tax_group_id: string | null;
+  image_path: string | null;
+  image_url: string | null;
+  variants: { id: string; name: string; price_paise: number }[];
+  modifier_group_ids: string[];
+  station_id: string | null;
+  /** Null: available. `until` null: sold out until someone changes it. */
+  sold_out: { until: string | null } | null;
+};
+export type ModifierGroup = {
+  id: string;
+  version: number;
+  name: string;
+  min_select: number;
+  max_select: number;
+  options: { id: string; name: string; price_paise: number }[];
+};
+/** In display order. */
+export type Menu = { categories: MenuCategory[]; dishes: Dish[]; modifier_groups: ModifierGroup[] };
+export type TaxRate = { kind: 'gst' | 'vat'; rate_bps: number; effective_from: string };
+export type TaxGroup = {
+  id: string;
+  name: string;
+  hsn_sac: string | null;
+  is_default: boolean;
+  /** Null when no rate has started yet. */
+  current: TaxRate | null;
+  planned: TaxRate | null;
+  /** The newest rate is planned, or was entered less than a day ago. */
+  can_withdraw: boolean;
+};
+export type Station = { id: string; name: string; late_after_minutes: number; is_default: boolean };
+export type TableStatus = 'available' | 'occupied' | 'billing' | 'reserved' | 'cleaning' | 'blocked';
+export type FloorTable = {
+  id: string;
+  area_id: string | null;
+  label: string;
+  seats: number;
+  status: TableStatus;
+  session: { id: string; opened_at: string; guest_count: number | null } | null;
+};
+export type Floor = { areas: { id: string; name: string }[]; tables: FloorTable[] };
+
+/** True when a dish can be ordered now. A dish that is sold out for today returns by itself. */
+export const isAvailable = (dish: Pick<Dish, 'sold_out'>, now = Date.now()) =>
+  !dish.sold_out || (dish.sold_out.until !== null && Date.parse(dish.sold_out.until) <= now);

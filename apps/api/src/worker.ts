@@ -1,5 +1,5 @@
-// Background jobs. Phase 1 needs only hourly housekeeping; pg-boss arrives with the first
-// queued work (menu images, Phase 2).
+// Background jobs. So far only hourly housekeeping; a job queue arrives with the first work
+// that must survive a restart.
 import { sql } from 'kysely';
 import { connect } from './db/index.ts';
 

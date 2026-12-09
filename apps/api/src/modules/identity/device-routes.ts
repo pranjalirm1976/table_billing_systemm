@@ -191,7 +191,13 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
       const outcome = await asDevice(deps, request, async (tx, device) => {
         const staff = await staffWithPin(tx, device.branch_id)
           .where('s.id', '=', body.staff_id)
-          .select(['s.id', 's.pin_hash', 's.pin_failed_count', sql<boolean>`s.pin_locked_until > now()`.as('locked')])
+          .select([
+            's.id',
+            's.display_name',
+            's.pin_hash',
+            's.pin_failed_count',
+            sql<boolean>`s.pin_locked_until > now()`.as('locked'),
+          ])
           .modifyEnd(sql`for update of s`) // attempts count one after another, even when sent together
           .executeTakeFirst();
         if (!staff?.pin_hash) return 'wrong';
@@ -224,6 +230,7 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
             action: 'staff.pin_locked',
             entity_type: 'staff_member',
             entity_id: staff.id,
+            after: { name: staff.display_name },
             ip: request.ip,
           });
         }

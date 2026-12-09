@@ -133,7 +133,7 @@ create table app.service_requests (
 create unique index one_open_request_per_kind on app.service_requests (table_session_id, kind)
   where resolved_at is null;                      -- ten taps, one request
 
-call app.protect_tenant_table('app.floor_areas');
+call app.protect_tenant_table('app.floor_areas', can_delete => true);
 call app.protect_tenant_table('app.dining_tables');
 call app.protect_tenant_table('app.table_sessions');
 call app.protect_tenant_table('app.table_session_tables');
@@ -143,7 +143,7 @@ call app.protect_tenant_table('app.service_requests');
 
 -- security_invoker matters: without it a view runs as its owner and skips RLS.
 create view app.v_table_status with (security_invoker = true) as
-select t.id as table_id, t.restaurant_id, t.branch_id, t.area_id, t.label, t.seats,
+select t.id as table_id, t.restaurant_id, t.branch_id, t.area_id, t.label, t.seats, t.sort_order,
        s.id as session_id, s.opened_at, s.guest_count,
        case when s.status = 'billing' then 'billing'
             when s.status = 'open'    then 'occupied'

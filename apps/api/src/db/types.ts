@@ -9,6 +9,8 @@ export type BillingInterval = "month" | "year";
 
 export type DeviceKind = "kds" | "pos" | "print_agent" | "waiter";
 
+export type FoodType = "egg" | "non_veg" | "veg";
+
 export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
   : ColumnType<T, T | undefined, T>;
@@ -36,6 +38,12 @@ export type RestaurantStatus = "active" | "closed" | "suspended";
 export type StaffStatus = "active" | "disabled" | "invited";
 
 export type SubscriptionStatus = "active" | "cancelled" | "past_due" | "restricted" | "trialing";
+
+export type TableManualStatus = "blocked" | "cleaning" | "none" | "reserved";
+
+export type TableSessionStatus = "billing" | "cancelled" | "closed" | "merged" | "open";
+
+export type TaxComponent = "cess" | "cgst" | "igst" | "sgst" | "utgst" | "vat";
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
@@ -92,6 +100,16 @@ export interface BranchEventCounters {
   restaurant_id: string;
 }
 
+export interface BranchMenuItems {
+  branch_id: string;
+  is_available: Generated<boolean>;
+  menu_item_id: string;
+  restaurant_id: string;
+  station_id: string | null;
+  unavailable_until: Timestamp | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface DeviceEnrolmentCodes {
   branch_id: string;
   code_hash: Buffer;
@@ -118,6 +136,20 @@ export interface Devices {
   series_code: string | null;
 }
 
+export interface DiningTables {
+  area_id: string | null;
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  deleted_at: Timestamp | null;
+  id: Generated<string>;
+  label: string;
+  manual_status: Generated<TableManualStatus>;
+  restaurant_id: string;
+  seats: Generated<number>;
+  sort_order: Generated<number>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface DomainEvents {
   branch_id: string;
   created_at: Generated<Timestamp>;
@@ -129,6 +161,28 @@ export interface DomainEvents {
   type: string;
 }
 
+export interface FloorAreas {
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  name: string;
+  restaurant_id: string;
+  sort_order: Generated<number>;
+}
+
+export interface GuestSessions {
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  display_name: string | null;
+  expires_at: Timestamp;
+  id: Generated<string>;
+  qr_code_id: string;
+  restaurant_id: string;
+  table_id: string;
+  table_session_id: string | null;
+  token_hash: Buffer;
+}
+
 export interface IdempotencyKeys {
   created_at: Generated<Timestamp>;
   key: string;
@@ -137,6 +191,97 @@ export interface IdempotencyKeys {
   restaurant_id: string;
   scope: string;
   status_code: number | null;
+}
+
+export interface ItemVariants {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  is_default: Generated<boolean>;
+  menu_item_id: string;
+  name: Generated<string>;
+  price_paise: Int8;
+  restaurant_id: string;
+  sort_order: Generated<number>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface KitchenStations {
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  is_default: Generated<boolean>;
+  late_after_minutes: Generated<number>;
+  name: string;
+  restaurant_id: string;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface MenuCategories {
+  created_at: Generated<Timestamp>;
+  deleted_at: Timestamp | null;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  name: string;
+  restaurant_id: string;
+  serve_from: string | null;
+  serve_until: string | null;
+  sort_order: Generated<number>;
+  tax_group_id: string | null;
+  translations: Generated<Json>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface MenuItemModifierGroups {
+  group_id: string;
+  menu_item_id: string;
+  restaurant_id: string;
+  sort_order: Generated<number>;
+}
+
+export interface MenuItems {
+  allow_instructions: Generated<boolean>;
+  category_id: string;
+  created_at: Generated<Timestamp>;
+  deleted_at: Timestamp | null;
+  description: string | null;
+  food_type: FoodType;
+  id: Generated<string>;
+  image_path: string | null;
+  is_active: Generated<boolean>;
+  name: string;
+  restaurant_id: string;
+  short_code: string | null;
+  sort_order: Generated<number>;
+  tax_group_id: string | null;
+  translations: Generated<Json>;
+  updated_at: Generated<Timestamp>;
+  version: Generated<number>;
+}
+
+export interface ModifierGroups {
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  max_select: Generated<number>;
+  min_select: Generated<number>;
+  name: string;
+  restaurant_id: string;
+  updated_at: Generated<Timestamp>;
+  version: Generated<number>;
+}
+
+export interface ModifierOptions {
+  created_at: Generated<Timestamp>;
+  group_id: string;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  name: string;
+  price_paise: Generated<Int8>;
+  restaurant_id: string;
+  sort_order: Generated<number>;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface Permissions {
@@ -185,6 +330,16 @@ export interface PlatformUsageDaily {
   usage_date: string;
 }
 
+export interface QrCodes {
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  restaurant_id: string;
+  revoked_at: Timestamp | null;
+  table_id: string;
+  token: string;
+}
+
 export interface Restaurants {
   brand: Generated<Json>;
   created_at: Generated<Timestamp>;
@@ -213,6 +368,18 @@ export interface Roles {
   name: string;
   restaurant_id: string;
   updated_at: Generated<Timestamp>;
+}
+
+export interface ServiceRequests {
+  branch_id: string;
+  created_at: Generated<Timestamp>;
+  guest_session_id: string | null;
+  id: Generated<string>;
+  kind: string;
+  resolved_at: Timestamp | null;
+  resolved_by_staff_id: string | null;
+  restaurant_id: string;
+  table_session_id: string;
 }
 
 export interface StaffBranches {
@@ -312,6 +479,53 @@ export interface SupportTickets {
   updated_at: Generated<Timestamp>;
 }
 
+export interface TableSessions {
+  branch_id: string;
+  business_date: string;
+  closed_at: Timestamp | null;
+  closed_by_staff_id: string | null;
+  guest_count: number | null;
+  id: Generated<string>;
+  merged_into_id: string | null;
+  opened_at: Generated<Timestamp>;
+  opened_by_staff_id: string | null;
+  opened_via: string;
+  restaurant_id: string;
+  status: Generated<TableSessionStatus>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface TableSessionTables {
+  attached_at: Generated<Timestamp>;
+  id: Generated<string>;
+  released_at: Timestamp | null;
+  restaurant_id: string;
+  session_id: string;
+  table_id: string;
+}
+
+export interface TaxGroups {
+  created_at: Generated<Timestamp>;
+  hsn_sac: string | null;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  is_default: Generated<boolean>;
+  name: string;
+  restaurant_id: string;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface TaxRates {
+  component: TaxComponent;
+  created_at: Generated<Timestamp>;
+  effective_from: string;
+  effective_to: string | null;
+  id: Generated<string>;
+  rate_bps: number;
+  restaurant_id: string;
+  tax_group_id: string;
+}
+
 export interface TaxRegistrations {
   created_at: Generated<Timestamp>;
   gstin: string | null;
@@ -331,24 +545,51 @@ export interface Users {
   id: string;
 }
 
+export interface VTableStatus {
+  area_id: string | null;
+  branch_id: string | null;
+  guest_count: number | null;
+  label: string | null;
+  opened_at: Timestamp | null;
+  restaurant_id: string | null;
+  seats: number | null;
+  session_id: string | null;
+  sort_order: number | null;
+  status: string | null;
+  table_id: string | null;
+}
+
 export interface DB {
   audit_logs: AuditLogs;
   branch_counters: BranchCounters;
   branch_event_counters: BranchEventCounters;
+  branch_menu_items: BranchMenuItems;
   branches: Branches;
   device_enrolment_codes: DeviceEnrolmentCodes;
   devices: Devices;
+  dining_tables: DiningTables;
   domain_events: DomainEvents;
+  floor_areas: FloorAreas;
+  guest_sessions: GuestSessions;
   idempotency_keys: IdempotencyKeys;
+  item_variants: ItemVariants;
+  kitchen_stations: KitchenStations;
+  menu_categories: MenuCategories;
+  menu_item_modifier_groups: MenuItemModifierGroups;
+  menu_items: MenuItems;
+  modifier_groups: ModifierGroups;
+  modifier_options: ModifierOptions;
   permissions: Permissions;
   plan_entitlements: PlanEntitlements;
   plans: Plans;
   platform_admins: PlatformAdmins;
   platform_sessions: PlatformSessions;
   platform_usage_daily: PlatformUsageDaily;
+  qr_codes: QrCodes;
   restaurants: Restaurants;
   role_permissions: RolePermissions;
   roles: Roles;
+  service_requests: ServiceRequests;
   staff_branches: StaffBranches;
   staff_members: StaffMembers;
   staff_sessions: StaffSessions;
@@ -357,6 +598,11 @@ export interface DB {
   support_access_grants: SupportAccessGrants;
   support_messages: SupportMessages;
   support_tickets: SupportTickets;
+  table_session_tables: TableSessionTables;
+  table_sessions: TableSessions;
+  tax_groups: TaxGroups;
+  tax_rates: TaxRates;
   tax_registrations: TaxRegistrations;
   users: Users;
+  v_table_status: VTableStatus;
 }

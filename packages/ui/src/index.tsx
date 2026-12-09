@@ -133,7 +133,7 @@ function Labelled({
   const id = useId();
   const error = useContext(FieldErrors)[name];
   return (
-    <div className="grid gap-1">
+    <div className="grid content-start gap-1">
       <label htmlFor={id} className="font-medium">
         {label}
       </label>
@@ -168,6 +168,63 @@ export const Select = ({ label, hint, name, ...props }: Wrapped<'select'>) => (
     {(control) => <select {...control} {...props} />}
   </Labelled>
 );
+
+export function RadioGroup({
+  label,
+  name,
+  options,
+  defaultValue,
+}: {
+  label: string;
+  name: string;
+  options: [value: string, label: ReactNode][];
+  defaultValue?: string;
+}) {
+  const error = useContext(FieldErrors)[name];
+  return (
+    <fieldset>
+      <legend className="mb-1 font-medium">{label}</legend>
+      <div className="flex flex-wrap gap-2">
+        {options.map(([value, text]) => (
+          <label
+            key={value}
+            className={`flex min-h-12 items-center gap-2 rounded-base border bg-white px-3 has-checked:border-brand has-checked:bg-brand-soft ${error ? 'border-late' : 'border-line'}`}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={value}
+              defaultChecked={value === defaultValue}
+              className="size-5 accent-brand"
+            />
+            {text}
+          </label>
+        ))}
+      </div>
+      {error && <p className="mt-1 text-sm text-late">{error}</p>}
+    </fieldset>
+  );
+}
+
+/** For buttons outside a form: runs the work once and keeps its error to show. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async (work: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await work();
+    } catch (caught) {
+      if (!(caught instanceof RequestError)) console.error(caught);
+      setError(caught instanceof RequestError ? caught.message : 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { run, busy, error: error && <Notice tone="late">{error}</Notice> };
+}
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 

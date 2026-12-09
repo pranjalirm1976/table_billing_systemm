@@ -22,7 +22,15 @@ declare module 'fastify' {
 type Schema = z.ZodType | undefined;
 type Out<S> = S extends z.ZodType ? z.output<S> : undefined;
 type Inputs<B, P, Q> = { body: Out<B>; params: Out<P>; query: Out<Q> };
-type Shape<B, P, Q> = { method: HTTPMethods; url: string; body?: B; params?: P; query?: Q; status?: number };
+type Shape<B, P, Q> = {
+  method: HTTPMethods;
+  url: string;
+  body?: B;
+  params?: P;
+  query?: Q;
+  status?: number;
+  bodyLimit?: number;
+};
 
 function readInputs<B, P, Q>(shape: Shape<B, P, Q>, request: FastifyRequest) {
   const parse = (schema: unknown, value: unknown) => (schema ? (schema as z.ZodType).parse(value) : undefined);
@@ -60,6 +68,7 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
     method: shape.method,
     url: shape.url,
     config: { access: shape.access },
+    ...(shape.bodyLimit ? { bodyLimit: shape.bodyLimit } : {}),
     handler: async (request, reply) => {
       const result = await asStaff(deps, request, async (tx, auth) => {
         if (shape.access !== 'any_staff') requirePermission(auth, shape.access);

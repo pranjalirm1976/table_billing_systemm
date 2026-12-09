@@ -10,10 +10,13 @@
   },
   "dependencies": {
     "@pos/contracts": "^0.0.0",
+    "@pos/domain": "^0.0.0",
     "@pos/ui": "^0.0.0",
     "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-router": "^1.171.0",
+    "papaparse": "^5.7.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.25"
   }
 }

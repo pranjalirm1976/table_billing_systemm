@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant } from '../src/db/index.ts';
-import { newRestaurant, ok, ownerSql, PASSWORD, startApp } from './helpers.ts';
+import { category, dish, newRestaurant, ok, ownerSql, PASSWORD, startApp } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startApp>>;
 let db: pg.Pool;
@@ -22,8 +22,42 @@ beforeAll(async () => {
   inB.branches = b.branchId;
   inB['tax-registrations'] = b.me.branches[0]?.tax_registration_id ?? '';
 
+  const add = async (path: string, body: object) => (await ok(b.owner.post(path, body))).id as string;
+  inB['menu/categories'] = await add('/menu/categories', category('Secret curries'));
+  const choice = { name: 'Secret sauce', min_select: 0, max_select: 1, options: [{ name: 'Hot', price_paise: 100 }] };
+  inB['menu/modifier-groups'] = await add('/menu/modifier-groups', choice);
+  inB['menu/items'] = await add(
+    '/menu/items',
+    dish(inB['menu/categories'], 'Secret dish', { modifier_group_ids: [inB['menu/modifier-groups']] }),
+  );
+  await ok(
+    b.owner.put(`/branches/${b.branchId}/menu-items/${inB['menu/items']}/availability`, { state: 'sold_out_today' }),
+  );
+  const rate = { kind: 'gst', rate_bps: 500, effective_from: '2026-04-01' };
+  inB['tax-groups'] = (await ok(b.owner.post('/tax-groups', { name: 'Secret tax', hsn_sac: null, rate }))).tax_group.id;
+  const { stations } = await ok(b.owner.get(`/kitchen/stations?branch_id=${b.branchId}`));
+  inB['kitchen/stations'] = stations[0].id;
+  inB.areas = (await ok(b.owner.post('/areas', { branch_id: b.branchId, name: 'Secret terrace' }))).area.id;
+  await ok(b.owner.post('/tables', { branch_id: b.branchId, area_id: inB.areas, seats: 4, labels: ['S1'] }));
+  inB.tables = (await ok(b.owner.get(`/branches/${b.branchId}/floor`))).tables[0].id;
+  inB.sessions = (await ok(b.owner.post(`/tables/${inB.tables}/sessions`, { guest_count: 2 }))).session.id;
+
   // B also gets a row in every table the API does not write yet.
   const id = b.me.restaurant.id;
+  await db.query(
+    `with code as (
+       insert into app.qr_codes (restaurant_id, branch_id, table_id, token)
+       values ($1, $2, $3, replace(gen_random_uuid()::text, '-', '')) returning id
+     )
+     insert into app.guest_sessions (restaurant_id, branch_id, qr_code_id, table_id, token_hash, expires_at)
+     select $1, $2, id, $3, sha256(gen_random_uuid()::text::bytea), now() + interval '1 hour' from code`,
+    [id, b.branchId, inB.tables],
+  );
+  await db.query(
+    `insert into app.service_requests (restaurant_id, branch_id, table_session_id, kind)
+     values ($1, $2, $3, 'call_waiter')`,
+    [id, b.branchId, inB.sessions],
+  );
   await db.query(`insert into app.support_tickets (restaurant_id, subject) values ($1, 'Help')`, [id]);
   await db.query(
     `insert into app.support_messages (restaurant_id, ticket_id, from_platform, author_name, body)
@@ -128,11 +162,31 @@ describe('restaurant A against the data of B', () => {
   });
 
   it('gets "not found" from every endpoint that takes an id', async () => {
+    const aCategory = (await ok(a.owner.post('/menu/categories', category('Mine')))).id;
     const bodies: Record<string, object> = {
       'PATCH /v1/staff/:id': { display_name: 'Taken over' },
       'PUT /v1/staff/:id/pin': { pin: '4821' },
       'PATCH /v1/branches/:id': { name: 'Taken over' },
       'PUT /v1/tax-registrations/:id': { scheme: 'unregistered', gstin: null, legal_name: 'X', state_code: '27' },
+      'PUT /v1/menu/categories/:id': category('Taken over'),
+      'PUT /v1/menu/categories/:id/station': { branch_id: a.branchId, station_id: null },
+      'PUT /v1/menu/items/:id': { ...dish(aCategory, 'Taken over'), version: 1 },
+      'PUT /v1/menu/modifier-groups/:id': {
+        name: 'Taken over',
+        min_select: 0,
+        max_select: 1,
+        options: [{ name: 'X', price_paise: 0 }],
+        version: 1,
+      },
+      'PUT /v1/branches/:id/menu-items/:itemId/availability': { state: 'sold_out' },
+      'PATCH /v1/tax-groups/:id': { name: 'Taken over' },
+      'POST /v1/tax-groups/:id/rates': { kind: 'gst', rate_bps: 1800, effective_from: '2030-01-01' },
+      'PATCH /v1/kitchen/stations/:id': { name: 'Taken over' },
+      'PATCH /v1/areas/:id': { name: 'Taken over' },
+      'PATCH /v1/tables/:id': { label: 'X' },
+      'PUT /v1/tables/:id/manual-status': { status: 'blocked' },
+      'POST /v1/tables/:id/sessions': { guest_count: 1 },
+      'PATCH /v1/sessions/:id': { guest_count: 1 },
     };
     // Taken from the running app, so a new endpoint is covered (or fails here) by itself.
     const targets = server.routes.filter(
@@ -140,13 +194,48 @@ describe('restaurant A against the data of B', () => {
     );
     expect(targets.length).toBeGreaterThan(5);
     for (const { method, url } of targets) {
-      const id = inB[url.split('/')[2] ?? ''];
+      const id = inB[url.split('/:')[0]?.replace('/v1/', '') ?? ''];
       if (!id) throw new Error(`The test needs an id of B for ${url}`);
-      const path = url.replace('/v1', '').replace(':id', id) + (url.endsWith('/changes') ? '?after=0' : '');
+      const path =
+        url
+          .replace('/v1', '')
+          .replace(':id', id)
+          .replace(':itemId', inB['menu/items'] ?? '') + (url.endsWith('/changes') ? '?after=0' : '');
       const response = await a.owner.send(method, path, bodies[`${method} ${url}`]);
       expect(response.status, `${method} ${url}`).toBe(404);
     }
     expect((await ok(b.owner.get('/auth/me'))).branches[0].name).toBe('Main');
+    const theirs = JSON.stringify([
+      await ok(b.owner.get(`/menu?branch_id=${b.branchId}`)),
+      await ok(b.owner.get(`/branches/${b.branchId}/floor`)),
+    ]);
+    expect(theirs).not.toContain('Taken over');
+    expect(theirs).toContain('Secret dish');
+  });
+
+  it('cannot mix records of B into its own menu and floor', async () => {
+    const mine = (await ok(a.owner.post('/menu/categories', category('Also mine')))).id;
+    const station = { branch_id: a.branchId, station_id: inB['kitchen/stations'] };
+    const own = (await ok(a.owner.post('/menu/items', dish(mine, 'Own dish')))).id;
+    const attempts = [
+      a.owner.post('/menu/categories', category('X', { tax_group_id: inB['tax-groups'] })),
+      a.owner.post('/menu/items', dish(inB['menu/categories'] ?? '', 'X')),
+      a.owner.post('/menu/items', dish(mine, 'X', { tax_group_id: inB['tax-groups'] })),
+      a.owner.post('/menu/items', dish(mine, 'X', { modifier_group_ids: [inB['menu/modifier-groups']] })),
+      a.owner.post('/menu/items', dish(mine, 'X', { station })),
+      a.owner.put(`/menu/categories/${mine}/station`, station),
+      a.owner.put(`/branches/${a.branchId}/menu-items/${inB['menu/items']}/availability`, { state: 'sold_out' }),
+      a.owner.put(`/branches/${b.branchId}/menu-items/${own}/availability`, { state: 'sold_out' }),
+      a.owner.post('/tables', { branch_id: a.branchId, area_id: inB.areas, seats: 2, labels: ['X'] }),
+      a.owner.get(`/menu?branch_id=${b.branchId}`),
+      a.owner.get(`/kitchen/stations?branch_id=${b.branchId}`),
+    ];
+    const statuses = (await Promise.all(attempts)).map((r) => r.status);
+    expect(statuses).toEqual(attempts.map(() => 404));
+    const picture = `${b.me.restaurant.id}/abc.webp`;
+    expect((await a.owner.post('/menu/items', dish(mine, 'X', { image_path: picture }))).status).toBe(400);
+    // Sorting ignores ids it cannot see.
+    await ok(a.owner.put('/menu/sort-order', { kind: 'dishes', ids: [own, inB['menu/items']] }));
   });
 
   it('cannot hire into a branch or role of B', async () => {
@@ -157,9 +246,13 @@ describe('restaurant A against the data of B', () => {
   });
 
   it('sees only its own staff, devices and history', async () => {
-    const lists = ['/staff', '/devices', '/audit-logs', '/tax-registrations'].map((path) => ok(a.owner.get(path)));
+    const menu = `/menu?branch_id=${a.branchId}`;
+    const floor = `/branches/${a.branchId}/floor`;
+    const lists = ['/staff', '/devices', '/audit-logs', '/tax-registrations', '/tax-groups', menu, floor].map((path) =>
+      ok(a.owner.get(path)),
+    );
     const all = JSON.stringify(await Promise.all(lists));
-    for (const secret of [inB.staff, inB.devices, 'Restaurant B']) expect(all).not.toContain(secret);
+    for (const secret of [inB.staff, inB.devices, 'Restaurant B', 'Secret']) expect(all).not.toContain(secret);
   });
 });
 
@@ -179,7 +272,14 @@ describe('limits of each database role', () => {
   });
 
   it('keeps Super Admin away from what restaurants do', async () => {
-    for (const table of ['staff_members', 'devices', 'domain_events', 'idempotency_keys']) {
+    for (const table of [
+      'staff_members',
+      'devices',
+      'domain_events',
+      'idempotency_keys',
+      'menu_items',
+      'table_sessions',
+    ]) {
       await expect(sql`select 1 from ${sql.table(`app.${table}`)}`.execute(server.deps.platformDb)).rejects.toThrow(
         'permission denied',
       );

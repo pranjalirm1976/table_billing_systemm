@@ -2,15 +2,27 @@ import '@pos/ui/styles.css';
 import type { DeviceHome, Me } from '@pos/contracts';
 import { api, RequestError } from '@pos/ui';
 import { QueryCache, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  type RouteComponent,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
 import { useHeartbeat } from './live.ts';
+import { MenuPage } from './menu.tsx';
 import { finishLeaving, MeContext } from './session.ts';
 import { SettingsPage } from './settings.tsx';
+import { KitchenSettings } from './settings-kitchen.tsx';
+import { TableSettings } from './settings-tables.tsx';
+import { TaxSettings } from './settings-tax.tsx';
 import { Loading, Shell } from './shell.tsx';
+import { SoldOutPage } from './sold-out.tsx';
 import { StaffPage } from './staff.tsx';
 
 const isSignedOut = (error: unknown) => error instanceof RequestError && error.status === 401;
@@ -30,11 +42,20 @@ const client: QueryClient = new QueryClient({
 });
 
 const root = createRootRoute({ component: Shell });
-const page = (path: string, component: () => React.ReactNode) =>
-  createRoute({ getParentRoute: () => root, path, component });
+const page = (path: string, component: RouteComponent) => createRoute({ getParentRoute: () => root, path, component });
 const router = createRouter({
   routeTree: root.addChildren([
     page('/', HomePage),
+    page('/menu', MenuPage),
+    // Reading spreadsheets needs a lot of code that nobody else has to download.
+    page(
+      '/menu/import',
+      lazyRouteComponent(() => import('./menu-import.tsx'), 'ImportPage'),
+    ),
+    page('/sold-out', SoldOutPage),
+    page('/settings/tables', TableSettings),
+    page('/settings/taxes', TaxSettings),
+    page('/settings/kitchen', KitchenSettings),
     page('/staff', StaffPage),
     page('/history', HistoryPage),
     page('/settings', SettingsPage),

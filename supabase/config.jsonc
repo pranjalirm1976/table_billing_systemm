@@ -22,7 +22,13 @@
   },
   "realtime": { "enabled": false },
   "studio": { "enabled": false },
-  "storage": { "enabled": false },
+  // Dish photos. Public, because guests see them without a login; file names are random.
+  "storage": {
+    "enabled": true,
+    "file_size_limit": "2MiB",
+    "s3_protocol": { "enabled": true },
+    "buckets": { "dishes": { "public": true, "allowed_mime_types": ["image/webp"] } }
+  },
   "edge_runtime": { "enabled": false },
   "analytics": { "enabled": false },
   // Emails sent by Auth are caught here: http://127.0.0.1:54324

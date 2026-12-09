@@ -20,6 +20,11 @@ const schema = z.object({
   LISTEN_DATABASE_URL: z.string().min(1),
   SUPABASE_URL: z.url(),
   SUPABASE_PUBLISHABLE_KEY: z.string().min(1),
+  IMAGE_S3_URL: z.url(),
+  IMAGE_S3_REGION: z.string().min(1),
+  IMAGE_S3_KEY_ID: z.string().min(1),
+  IMAGE_S3_SECRET: z.string().min(1),
+  IMAGE_PUBLIC_URL: z.url(),
   PIN_PEPPER: z.string().min(32),
 });
 export type Config = z.infer<typeof schema>;

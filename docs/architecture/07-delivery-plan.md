@@ -95,7 +95,7 @@ gantt
 | CI fails for an unprotected table | The test exists and passes locally; the CI workflow has not run yet, because there is no GitHub repository |
 | Event reaches a second browser in under 1 second from a deployed server | **Open.** Works between two browsers locally; needs the hosting accounts |
 | Streaming through Cloudflare and the load balancer; Jio and Airtel | **Open**, same reason |
-| pg-boss | Moved to Phase 2, with the first real job (image processing). A timer is enough for maintenance |
+| pg-boss | Not needed yet. Photos are processed within the request, and a timer is enough for maintenance. It comes with the first job that must survive a restart |
 | Manager PIN for approvals | Moved to Phase 4, with the first action that needs it |
 
 ### Phase 2: Tables and menu (3 weeks)
@@ -109,6 +109,14 @@ gantt
 | **Depends on** | Phase 1; three real menus from restaurants |
 | **Testing** | Import of real, messy menus; two people editing; tax rate change on a future date |
 | **Done when** | A real 100-dish menu is live within 60 minutes, and a phone shows a status change live |
+
+**State on 9 December 2026**
+
+| Part | State |
+|---|---|
+| A status change shows live on another screen | Done between browsers on one computer, automated test. From a deployed server: **open**, as in Phase 1 |
+| A 100-dish menu within 60 minutes | **Open.** An invented, deliberately messy sheet of 104 dishes imports in the automated test. No real restaurant menu has been tried |
+| Two people editing; tax rate change on a future date | Done, automated tests |
 
 ### Phase 3: QR ordering (3 weeks)
 

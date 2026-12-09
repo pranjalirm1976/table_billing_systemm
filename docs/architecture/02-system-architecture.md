@@ -202,7 +202,7 @@ Supabase figures come from its [pricing page](https://supabase.com/pricing.md). 
 | Data | PostgreSQL 17 (Supabase), Kysely, plain SQL migrations |
 | Jobs | pg-boss |
 | Login | Supabase Auth behind the API for email accounts; our own device and PIN sessions |
-| Images | Supabase Storage, served through Cloudflare on your domain |
+| Images | Any S3-compatible storage (Supabase Storage locally; Supabase or Cloudflare R2 in production), served through Cloudflare on your domain. The browser shrinks a photo, the API re-encodes it |
 | Receipts | ESC/POS for thermal printers; a hosted receipt page; PDF made by the worker |
 | Hosting | Cloudflare Pages; API container on AWS Mumbai |
 | Monitoring | Sentry, uptime checks, structured logs |

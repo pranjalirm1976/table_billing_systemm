@@ -1,6 +1,6 @@
 # Restaurant POS and QR ordering
 
-Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Phase 1 (accounts, staff, devices, Super Admin) is built.
+Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Phase 1 (accounts, staff, devices, Super Admin) and Phase 2 (tables, menu, taxes) are built.
 
 ## Run it on your computer
 
@@ -9,7 +9,7 @@ You need Node.js 24 or newer and Docker.
 ```sh
 npm install
 cp .env.example .env
-npm run infra:up      # PostgreSQL, login service and a test mailbox, in Docker
+npm run infra:up      # PostgreSQL, login service, photo storage and a test mailbox, in Docker
 npm run db:migrate
 ```
 
@@ -42,7 +42,7 @@ Two-step login is set up at the first visit.
 |---|---|
 | `npm run lint` · `npm run typecheck` · `npm run build` | Static checks |
 | `npm test` | API, tenant isolation, login service. Uses its own database |
-| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, in real browsers. Leaves test restaurants in the local database |
+| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu and its first guests, in real browsers. Leaves test restaurants in the local database |
 
 ## Where things are
 
@@ -51,6 +51,7 @@ Two-step login is set up at the first visit.
 | `apps/api` | API and worker. Modules import each other only through their `index.ts` |
 | `apps/pos`, `apps/admin` | Web apps |
 | `packages/contracts` | Request and response shapes, shared by API and apps |
+| `packages/domain` | Calculations without a server: money, reading a menu from a spreadsheet |
 | `packages/ui` | Design tokens, form parts, API client |
 | `database` | Migrations and scripts. Never edit a migration that was applied; add a new one, then run `npm run db:types` |
 

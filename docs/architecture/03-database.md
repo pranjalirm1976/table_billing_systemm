@@ -8,8 +8,8 @@ The complete schema, with every column, type, key, constraint and index, is in n
 | [0002_tenancy_identity](../../database/migrations/0002_tenancy_identity.sql) | Restaurants, branches, staff, roles, devices, enrolment codes | 1 |
 | [0003_platform](../../database/migrations/0003_platform.sql) | Plans, subscriptions, support, Super Admin sessions | 1 |
 | [0004_events_audit](../../database/migrations/0004_events_audit.sql) | Event log, audit log, idempotency | 1 |
-| [0005_menu_tax](sql/0005_menu_tax.sql) | Taxes, stations, menu | 2 |
-| [0006_tables_qr_sessions](sql/0006_tables_qr_sessions.sql) | Tables, sessions, QR codes, guests | 2–3 |
+| [0005_menu_tax](../../database/migrations/0005_menu_tax.sql) | Taxes, stations, menu | 2 |
+| [0006_tables_qr_sessions](../../database/migrations/0006_tables_qr_sessions.sql) | Tables, sessions, QR codes, guests | 2–3 |
 | [0007_orders_kitchen](sql/0007_orders_kitchen.sql) | Orders, kitchen tickets, printing | 3–5 |
 | [0008_billing_payments](sql/0008_billing_payments.sql) | Bills, payments, refunds, shifts | 6 |
 | [0009_feedback_reporting](sql/0009_feedback_reporting.sql) | Feedback, report summaries | 7 |

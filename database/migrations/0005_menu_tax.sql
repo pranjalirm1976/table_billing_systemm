@@ -19,7 +19,8 @@ create table app.tax_groups (                     -- 'Restaurant service', 'Liqu
 create unique index tax_groups_one_default on app.tax_groups (restaurant_id) where is_default;
 
 -- A rate change is a new dated row, so old bills stay explainable and a change
--- can be entered ahead of its start date.
+-- can be entered ahead of its start date. GST is always stored as cgst + sgst: whether
+-- the second half is called UTGST depends on the branch's state and is decided on the bill.
 create table app.tax_rates (
   id             uuid primary key default gen_random_uuid(),
   restaurant_id  uuid not null,
@@ -46,9 +47,10 @@ create table app.kitchen_stations (               -- 'Tandoor', 'Chinese', 'Bar'
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
   unique (restaurant_id, id),
-  unique (branch_id, name),
   foreign key (restaurant_id, branch_id) references app.branches (restaurant_id, id)
 );
+create unique index kitchen_stations_name_key on app.kitchen_stations (branch_id, name)
+  where is_active;
 create unique index kitchen_stations_one_default on app.kitchen_stations (branch_id)
   where is_default;
 
@@ -69,6 +71,8 @@ create table app.menu_categories (
   check ((serve_from is null) = (serve_until is null)),
   foreign key (restaurant_id, tax_group_id) references app.tax_groups (restaurant_id, id)
 );
+create unique index menu_categories_name_key on app.menu_categories (restaurant_id, lower(name))
+  where deleted_at is null;
 
 create table app.menu_items (
   id            uuid primary key default gen_random_uuid(),
@@ -83,6 +87,7 @@ create table app.menu_items (
   tax_group_id  uuid,                             -- null = inherit from category
   allow_instructions boolean not null default true,
   sort_order    int not null default 0,
+  version       int not null default 1,           -- two people editing: the second is told
   is_active     boolean not null default true,
   deleted_at    timestamptz,
   created_at    timestamptz not null default now(),
@@ -109,12 +114,14 @@ create table app.item_variants (
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
   unique (restaurant_id, id),
-  unique (menu_item_id, name),
   unique (restaurant_id, menu_item_id, id),       -- lets order_items prove variant is of item
   foreign key (restaurant_id, menu_item_id) references app.menu_items (restaurant_id, id)
 );
 create unique index item_variants_one_default on app.item_variants (menu_item_id)
-  where is_default;
+  where is_default and is_active;
+-- Removed variants stay, because old orders point to them, and free their name.
+create unique index item_variants_name_key on app.item_variants (menu_item_id, name)
+  where is_active;
 
 create table app.modifier_groups (                -- 'Choose spice level', 'Extra toppings'
   id            uuid primary key default gen_random_uuid(),
@@ -122,6 +129,7 @@ create table app.modifier_groups (                -- 'Choose spice level', 'Extr
   name          text not null,
   min_select    int not null default 0 check (min_select >= 0),
   max_select    int not null default 1,
+  version       int not null default 1,
   is_active     boolean not null default true,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
@@ -140,9 +148,10 @@ create table app.modifier_options (
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
   unique (restaurant_id, id),
-  unique (group_id, name),
   foreign key (restaurant_id, group_id) references app.modifier_groups (restaurant_id, id)
 );
+create unique index modifier_options_name_key on app.modifier_options (group_id, name)
+  where is_active;
 
 create table app.menu_item_modifier_groups (
   restaurant_id uuid not null,
@@ -170,7 +179,12 @@ create table app.branch_menu_items (
 );
 
 call app.protect_tenant_table('app.tax_groups');
-call app.protect_tenant_table('app.tax_rates');
+call app.protect_tenant_table('app.tax_rates', can_delete => true);
+-- A planned rate may be withdrawn, and so may a typing mistake on the day it was made.
+-- Anything older stays. Bills copy their rates, so this never changes a bill.
+create policy only_recent_rates on app.tax_rates as restrictive for delete to app_api, app_worker
+  using (effective_from > (now() at time zone 'Asia/Kolkata')::date
+         or created_at > now() - interval '24 hours');
 call app.protect_tenant_table('app.kitchen_stations');
 call app.protect_tenant_table('app.menu_categories');
 call app.protect_tenant_table('app.menu_items');
@@ -179,3 +193,7 @@ call app.protect_tenant_table('app.modifier_groups');
 call app.protect_tenant_table('app.modifier_options');
 call app.protect_tenant_table('app.menu_item_modifier_groups', can_delete => true);
 call app.protect_tenant_table('app.branch_menu_items');
+
+-- Every branch has a place where dishes are cooked. New branches get one in the API.
+insert into app.kitchen_stations (restaurant_id, branch_id, name, is_default)
+select restaurant_id, id, 'Kitchen', true from app.branches;
