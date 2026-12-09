@@ -9,6 +9,7 @@ export function SettingsTabs() {
     { to: '/settings/qr', label: 'QR ordering', show: can('tables.manage') },
     { to: '/settings/taxes', label: 'Taxes', show: can('settings.manage') },
     { to: '/settings/kitchen', label: 'Kitchen', show: can('settings.manage') },
+    { to: '/settings/printers', label: 'Printers', show: can('settings.manage') },
   ].filter((t) => t.show);
   if (tabs.length < 2) return null;
   return (

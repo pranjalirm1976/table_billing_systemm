@@ -148,7 +148,7 @@ export const staffUpdateBody = z.object({
 export const staffPinBody = z.object({ pin: pinSchema });
 
 // ── Devices ─────────────────────────────────────────────────────────────────
-export const DEVICE_KINDS = ['pos', 'waiter', 'kds'] as const;
+export const DEVICE_KINDS = ['pos', 'waiter', 'kds', 'print_agent'] as const;
 export const enrolmentCodeBody = z.object({
   name: text(60),
   kind: z.enum(DEVICE_KINDS),
@@ -663,6 +663,8 @@ export type OrderItem = {
   options: string[];
   instructions: string | null;
   total_paise: number;
+  /** How far the kitchen is with it. */
+  status: PrepStatus;
 };
 export type Order = {
   id: string;
@@ -682,7 +684,16 @@ export type StaffOrder = Order & {
   taken_by: string | null;
 };
 export type ServiceRequest = { id: string; kind: ServiceKind; table: string; created_at: string };
-export type Inbox = { waiting: StaffOrder[]; requests: ServiceRequest[] };
+/** Cooked and waiting to be carried to the table. */
+export type ReadyTicket = {
+  id: string;
+  ticket_no: number;
+  table: string;
+  station: string;
+  ready_at: string;
+  items: { name: string; quantity: number }[];
+};
+export type Inbox = { waiting: StaffOrder[]; requests: ServiceRequest[]; ready: ReadyTicket[] };
 /** Newest first. `next` continues with older ones. */
 export type OrderHistory = { date: string; orders: StaffOrder[]; next: number | null };
 export type Approver = { id: string; display_name: string; role_name: string };
@@ -747,3 +758,105 @@ export function isServed(category: Pick<MenuCategory, 'serve_from' | 'serve_unti
 /** True when a dish can be ordered now. A dish that is sold out for today returns by itself. */
 export const isAvailable = (dish: Pick<Dish, 'sold_out'>, now = Date.now()) =>
   !dish.sold_out || (dish.sold_out.until !== null && Date.parse(dish.sold_out.until) <= now);
+
+// ── Kitchen ─────────────────────────────────────────────────────────────────
+export const PREP_STATUSES = ['new', 'accepted', 'preparing', 'ready', 'served', 'cancelled'] as const;
+export type PrepStatus = (typeof PREP_STATUSES)[number];
+/** The steps a ticket can be moved to. "accepted" is skipped by the kitchen screen. */
+export const ADVANCE_TO = ['preparing', 'ready', 'served'] as const;
+
+export const kitchenQuery = z.object({ branch_id: z.uuid(), station_id: z.uuid().optional() });
+export const advanceBody = z.object({
+  /** Where the dishes go. Dishes already there or further stay as they are. */
+  to: z.enum(ADVANCE_TO),
+  /** Only these dishes of the ticket; all of them when left out. */
+  item_ids: z.array(z.uuid()).min(1).max(99).optional(),
+});
+export const cannotMakeBody = z.object({ sold_out: z.boolean() });
+export const kitchenSettingsBody = z.object({ one_tap: z.boolean() });
+
+export type KitchenItem = {
+  id: string;
+  name: string;
+  size: string | null;
+  food_type: FoodType;
+  options: string[];
+  instructions: string | null;
+  /** Still to make, without the cancelled ones. */
+  quantity: number;
+  cancelled_quantity: number;
+  status: PrepStatus;
+};
+export type KitchenTicket = {
+  id: string;
+  ticket_no: number;
+  order_no: number;
+  station_id: string;
+  station: string;
+  table: string;
+  /** The waiter who took it; null for a guest's own order. */
+  taken_by: string | null;
+  status: PrepStatus;
+  created_at: string;
+  ready_at: string | null;
+  /** Until then the last tap can be taken back. */
+  undo_until: string | null;
+  items: KitchenItem[];
+};
+export type KitchenBoard = {
+  one_tap: boolean;
+  /** Oldest first: new, started and ready ones that nobody has carried out yet. */
+  tickets: KitchenTicket[];
+};
+
+// ── Printing ────────────────────────────────────────────────────────────────
+export const PAPER_WIDTHS = [58, 80] as const;
+const printerAddress = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/, "Enter the printer's address, like 192.168.1.50 or 192.168.1.50:9100");
+export const printerBody = z.object({
+  branch_id: z.uuid(),
+  name: text(60),
+  address: printerAddress,
+  paper_mm: z.union([z.literal(58), z.literal(80)]),
+  /** Null: the printer for bills (Phase 6). */
+  station_id: z.uuid().nullable(),
+});
+export const printerUpdateBody = printerBody
+  .omit({ branch_id: true })
+  .partial()
+  .extend({ is_active: z.literal(false).optional() });
+
+export type Printer = {
+  id: string;
+  name: string;
+  address: string;
+  paper_mm: 58 | 80;
+  station_id: string | null;
+  /** Jobs that have not printed yet, and those that could not be printed. */
+  waiting: number;
+  failed: number;
+  last_error: string | null;
+  last_printed_at: string | null;
+};
+export type PrintAgent = { id: string; name: string; last_seen_at: string | null };
+export type Printing = { printers: Printer[]; agents: PrintAgent[] };
+
+/** One line on the paper. Printers get text only; the agent turns it into printer commands. */
+export type PrintLine =
+  | { text: string; big?: boolean; bold?: boolean; center?: boolean; right?: string }
+  | { rule: true };
+export type AgentJob = {
+  id: string;
+  address: string;
+  paper_mm: 58 | 80;
+  /** Printed already once, as far as anyone knows: the paper says DUPLICATE. */
+  duplicate: boolean;
+  lines: PrintLine[];
+};
+export const agentJobsQuery = z.object({ wait: z.coerce.number().int().min(0).max(30).default(0) });
+export const agentResultBody = z.object({
+  ok: z.boolean(),
+  error: z.string().trim().max(200).optional(),
+});

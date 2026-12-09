@@ -112,10 +112,19 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | POST | `/orders/{id}/reject` | `orders.approve`; with a reason, which the guest sees |
 | POST | `/orders/{id}/cancel` | `orders.cancel_new` while nothing is started and it is under 5 minutes old; otherwise approval for `orders.cancel_any` |
 | POST | `/order-items/{id}/cancel` | Same; quantity and reason |
-| GET | `/kitchen/tickets?station_id=` | `kitchen.update` |
-| POST | `/kitchen/tickets/{id}/advance` | `kitchen.update` (up to ready), `orders.serve` (served) |
-| POST | `/kitchen/tickets/{id}/undo` | `kitchen.update`; within 60 seconds |
-| GET, POST, PATCH | `/kitchen/stations[/{id}]` | `settings.manage` |
+| GET | `/kitchen/tickets?branch_id=&station_id=` | Any staff; new, started and ready tickets, oldest first |
+| POST | `/kitchen/tickets/{id}/advance` | `kitchen.update`; to `preparing` or `ready`, all dishes or `item_ids`. Dishes already further stay |
+| POST | `/kitchen/tickets/{id}/serve` | `orders.serve`; all ready dishes or `item_ids` |
+| POST | `/kitchen/tickets/{id}/undo` | The permission of the step taken back; within 60 seconds, else `UNDO_EXPIRED` |
+| POST | `/kitchen/tickets/{id}/print` | `kitchen.update`; a copy, marked DUPLICATE. `NO_PRINTER` without one |
+| POST | `/kitchen/order-items/{id}/cannot-make` | `kitchen.update`; cancels the dish ("The dish has run out"); `sold_out: true` also marks it sold out for today, with `menu.availability` |
+| PUT | `/branches/{id}/kitchen` | `settings.manage`; `one_tap` |
+| GET | `/kitchen/stations?branch_id=` | Any staff |
+| POST, PATCH | `/kitchen/stations[/{id}]` | `settings.manage` |
+| GET | `/printers?branch_id=` | Any staff; printers with waiting and failed jobs, and the print agents with their last visit |
+| POST, PATCH | `/printers[/{id}]` | `settings.manage`. Removing a printer fails its waiting jobs |
+| POST | `/printers/{id}/test` | `settings.manage`; a test page |
+| POST | `/printers/{id}/retry` | Any staff; failed jobs of that printer are queued again |
 
 More food for a table is a **new order**, never an edit. The kitchen then gets a new ticket instead of a silent change to one it is already cooking.
 
@@ -158,7 +167,7 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 | GET | `/branches/{id}/events` | Staff; event stream |
 | GET | `/branches/{id}/changes?after={seq}` | Staff; catch-up after a break |
 | POST | `/device/heartbeat` | Enrolled device, every 20 seconds. Answers how many orders and calls wait, so a locked till still rings |
-| GET | `/print-agent/jobs` · POST `/print-agent/jobs/{id}/result` | Print agent |
+| GET | `/print-agent/jobs?wait=` · POST `/print-agent/jobs/{id}/result` | Print agent only (`NOT_A_PRINT_AGENT`). Holds the request up to `wait` seconds (at most 30) until a job arrives. A print agent's key opens nothing else: no PIN sign-in on it (`NOT_A_STAFF_DEVICE`) |
 | GET | `/dashboard` | `dashboard.view` |
 | GET | `/reports/{sales,items,hours,tables,staff,payments,discounts,sources,gst,leakage}` | `reports.view`; `?from=&to=&format=csv` |
 | * | `/platform/{restaurants,plans,subscriptions,payments,tickets,analytics}` | Platform admin, separate login with mandatory second factor |

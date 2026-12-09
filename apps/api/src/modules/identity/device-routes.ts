@@ -16,7 +16,7 @@ import { openSession } from './sign-in.ts';
 
 const CODE_MINUTES = 10;
 
-const byDevice = (request: FastifyRequest) => {
+export const byDevice = (request: FastifyRequest) => {
   const secret = request.cookies[COOKIES.device];
   return secret ? sha256(secret).toString('hex') : request.ip;
 };
@@ -108,7 +108,12 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
         deps.db,
         async (tx) =>
           (
-            await sql<{ restaurant_id: string; branch_id: string; kind: 'pos' | 'waiter' | 'kds'; name: string }>`
+            await sql<{
+              restaurant_id: string;
+              branch_id: string;
+              kind: 'pos' | 'waiter' | 'kds' | 'print_agent';
+              name: string;
+            }>`
               select * from app.claim_enrolment_code(${sha256(body.code)})`.execute(tx)
           ).rows[0],
         async (tx, claim) => {
@@ -145,6 +150,7 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
     limit: { max: 60, by: byDevice },
     handler: ({ request }) =>
       asDevice(deps, request, async (tx, device): Promise<DeviceHome> => {
+        forStaff(device);
         const row = await tx
           .selectFrom('devices as d')
           .innerJoin('branches as b', 'b.id', 'd.branch_id')
@@ -194,6 +200,7 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
     handler: async ({ body, request, reply }) => {
       // A wrong PIN is an answer, not an exception: the count of failures must be committed.
       const outcome = await asDevice(deps, request, async (tx, device) => {
+        forStaff(device);
         const place = { branchId: device.branch_id, deviceId: device.device_id, ip: request.ip };
         const result = await tryPin(tx, deps, place, staffWithPin(tx, device.branch_id), body);
         if (result !== 'correct') return result;
@@ -204,6 +211,13 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
       return {};
     },
   });
+}
+
+/** A print agent's key opens the print queue and nothing else: nobody signs in on it. */
+function forStaff(device: { kind: string }) {
+  if (device.kind === 'print_agent') {
+    throw new AppError(403, 'NOT_A_STAFF_DEVICE', 'Staff cannot sign in on a print agent.');
+  }
 }
 
 /** The lock makes enrolments of one restaurant wait for each other, so two cannot take the last place. */

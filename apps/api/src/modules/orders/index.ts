@@ -16,11 +16,13 @@ import { AppError, found } from '../../http/errors.ts';
 import { staffRoute } from '../../http/routes.ts';
 import { requireBranch, requirePermission } from '../../http/session.ts';
 import { callerRoutes, endVisit } from '../floor/index.ts';
+import { loadTickets, sendToKitchen } from '../kitchen/index.ts';
 import { forStaff, loadOrders } from './read.ts';
 import { lockOrder, lockOrders, waiterRoutes } from './waiter.ts';
 
 export { lockGuestTable, placeGuestOrder } from './place.ts';
-export { forGuest, loadOrders } from './read.ts';
+export { forGuest, loadOrders, tablesOf } from './read.ts';
+export { cancel, lockOrder } from './waiter.ts';
 
 const idsOf = (rows: { id: string }[]) => rows.map((row) => row.id);
 
@@ -48,9 +50,18 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
         .select(['r.id', 'r.kind', 't.label as table', 'r.created_at'])
         .$narrowType<{ kind: ServiceKind }>()
         .execute();
+      const ready = await loadTickets(tx, { branchId: params.id, ready: true });
       return {
         waiting: (await loadOrders(tx, idsOf(waiting))).map(forStaff),
         requests: requests.map((r) => ({ ...r, created_at: r.created_at.toISOString() })),
+        ready: ready.map((t) => ({
+          id: t.id,
+          ticket_no: t.ticket_no,
+          table: t.table,
+          station: t.station,
+          ready_at: t.ready_at ?? t.created_at,
+          items: t.items.filter((i) => i.quantity > 0).map((i) => ({ name: i.name, quantity: i.quantity })),
+        })),
       };
     },
   });
@@ -155,6 +166,7 @@ export function orderRoutes(app: FastifyInstance, deps: Deps) {
         .set({ status: 'confirmed', decided_by_staff_id: auth.staffId, decided_at: sql<Date>`now()` })
         .where('id', 'in', idsOf(waiting))
         .execute();
+      await sendToKitchen(tx, idsOf(waiting));
       // The party is real: a reservation or cleaning mark on its table is over.
       const visits = waiting.flatMap((o) => o.table_session_id ?? []);
       await tx

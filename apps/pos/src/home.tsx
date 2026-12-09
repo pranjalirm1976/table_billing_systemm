@@ -1,16 +1,18 @@
 import type { AuditEntry, Device, StaffMember } from '@pos/contracts';
 import { api, Button, formatTime } from '@pos/ui';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, Navigate } from '@tanstack/react-router';
 import { useFloor, useMenu, useQrOrdering, useTaxGroups } from './data.ts';
 import { FloorPage } from './floor.tsx';
 import { useCan, useMe } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
 import { SoldOutPage } from './sold-out.tsx';
 
-/** Everyone opens on their own work: the floor, or for the kitchen what has run out. */
+/** Everyone opens on their own work: the floor, the kitchen screen, or what has run out. */
 export function HomePage() {
   const can = useCan();
+  const me = useMe();
+  if (can('kitchen.update') && (!can('tables.operate') || me.device?.kind === 'kds')) return <Navigate to="/kitchen" />;
   if (!can('tables.operate')) return <SoldOutPage />;
   return (
     <>

@@ -3,8 +3,10 @@ import type {
   Approver,
   Floor,
   Inbox,
+  KitchenBoard,
   Menu,
   OrderHistory,
+  Printing,
   QrOrdering,
   StaffOrder,
   Station,
@@ -103,5 +105,30 @@ export function useHistory(date?: string) {
   return useQuery({
     queryKey: ['history', date ?? 'today'],
     queryFn: () => api.get<OrderHistory>(`/branches/${branchId}/orders/history${date ? `?date=${date}` : ''}`),
+  });
+}
+
+/** The tickets of one station, or of all when `stationId` is empty. */
+export function useKitchen(stationId = '') {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['kitchen', stationId],
+    queryFn: () =>
+      api.get<KitchenBoard>(`/kitchen/tickets?branch_id=${branchId}${stationId ? `&station_id=${stationId}` : ''}`),
+    staleTime: 0,
+    // Events bring every change. This only repairs a screen that missed one, 12 hours a day.
+    refetchInterval: 60_000,
+  });
+}
+
+/** Printers, what waits for them, and whether the print agent is connected. */
+export function usePrinters(enabled = true) {
+  const branchId = useBranchId();
+  return useQuery({
+    queryKey: ['printers'],
+    enabled,
+    queryFn: () => api.get<Printing>(`/printers?branch_id=${branchId}`),
+    // A printed job makes no event, and the agent's last visit changes on its own.
+    refetchInterval: 30_000,
   });
 }

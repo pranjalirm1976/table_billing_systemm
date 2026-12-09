@@ -30,6 +30,7 @@ export class EventHub {
   #busy = new Map<string, 'running' | 'again'>();
   #listener: pg.Client | null = null;
   #timers: NodeJS.Timeout[] = [];
+  #waiters = new Map<string, Set<() => void>>();
   #stopped = false;
 
   constructor(deps: Deps, log: FastifyBaseLogger) {
@@ -53,6 +54,7 @@ export class EventHub {
     for (const subscribers of this.#branches.values()) {
       for (const { stream } of subscribers) stream.end();
     }
+    for (const branchId of [...this.#waiters.keys()]) this.#wake(branchId);
     await this.#listener?.end().catch(() => {});
   }
 
@@ -66,6 +68,29 @@ export class EventHub {
     });
     stream.write(`retry: 2000\nid: ${subscriber.seq}\nevent: hello\ndata: {"seq":${subscriber.seq}}\n\n`);
     void this.poke(branchId);
+  }
+
+  /**
+   * Resolves at the branch's next event, or after `ms`. For a print agent waiting for work:
+   * it looks in the database again either way, so a missed wake-up only costs time.
+   */
+  wait(branchId: string, ms: number) {
+    return new Promise<void>((resolve) => {
+      const waiters = this.#waiters.get(branchId) ?? new Set();
+      this.#waiters.set(branchId, waiters);
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        if (!waiters.size && this.#waiters.get(branchId) === waiters) this.#waiters.delete(branchId);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      waiters.add(done);
+    });
+  }
+
+  #wake(branchId: string) {
+    for (const done of [...(this.#waiters.get(branchId) ?? [])]) done();
   }
 
   /** Delivers whatever is new. Calls during a delivery are merged into one more round. */
@@ -143,7 +168,9 @@ export class EventHub {
     client.on('end', reconnect);
     client.on('notification', ({ payload }) => {
       const branchId = payload?.split(':')[0];
-      if (branchId) void this.poke(branchId);
+      if (!branchId) return;
+      this.#wake(branchId);
+      void this.poke(branchId);
     });
     try {
       await client.connect();

@@ -11,7 +11,7 @@ The complete schema, with every column, type, key, constraint and index, is in t
 | [0005_menu_tax](../../database/migrations/0005_menu_tax.sql) | Taxes, stations, menu | 2 |
 | [0006_tables_qr_sessions](../../database/migrations/0006_tables_qr_sessions.sql) | Tables, sessions, QR codes, guests | 2–3 |
 | [0007_orders](../../database/migrations/0007_orders.sql) | Orders, and what QR ordering needs | 3–4 |
-| [0008_kitchen_printing](sql/0008_kitchen_printing.sql) | Kitchen tickets, printers, print jobs | 5 |
+| [0008_kitchen_printing](../../database/migrations/0008_kitchen_printing.sql) | Kitchen tickets, printers, print jobs | 5 |
 | [0009_billing_payments](sql/0009_billing_payments.sql) | Bills, payments, refunds, shifts | 6 |
 | [0010_feedback_reporting](sql/0010_feedback_reporting.sql) | Feedback, report summaries | 7 |
 
@@ -114,7 +114,9 @@ erDiagram
 - **Table ≠ table session.** A table is furniture. A session is one party's visit. Orders and bills belong to the visit, so moving to another table changes one row and no orders.
 - **Session ↔ tables is many-to-many** (`table_session_tables`). Merging adds a row. Transfer closes one row and adds another, which also keeps the history.
 - **QR code → table, guest → visit.** The printed code identifies the table forever. The guest's browser is tied to the visit and stops working when the visit ends.
-- **Order → items → tickets.** One submission is one order. Its items are grouped into one ticket per kitchen station.
+- **Order → items → tickets.** One submission is one order. Its items are grouped into one ticket per kitchen station, when the order is confirmed: a guest's order that waits for a waiter reaches no kitchen. A dish goes to its station in that branch, or to the default station. Tickets are numbered per branch and business day.
+- **Status lives on the dish.** `order_items.prep_status` moves from new to served; a ticket's status is its slowest dish that is not cancelled, kept in step in the same transaction. The last tap is stored on the ticket (`undo`) for 60 seconds.
+- **A print job is printed once, as far as anyone can tell.** Jobs are unique per printer, kind, ticket and copy. A job handed to an agent is `sent`; only that agent's answer makes it `printed` or `failed`. A job that stays `sent` for 60 seconds without an answer goes out again, marked DUPLICATE, as does every copy after the first.
 - **Order item → bill item** is where splitting happens. Two Naans ordered together can sit on two different bills.
 - **Bill → payments** is one-to-many, which gives partial and mixed payments without any extra structure.
 - **Roles belong to a restaurant** but are copied from five defaults, so one restaurant can later adjust its cashier role without affecting others.

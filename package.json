@@ -23,7 +23,7 @@
     "dev:guest": "npm run dev -w apps/guest",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "tsc -p apps/api && tsc -p apps/pos && tsc -p apps/admin && tsc -p apps/guest",
+    "typecheck": "tsc -p apps/api && tsc -p apps/print-agent && tsc -p apps/pos && tsc -p apps/admin && tsc -p apps/guest",
     "test": "vitest run",
     "test:load": "node apps/api/test/load.ts",
     "test:random": "node apps/api/test/random-run.ts",

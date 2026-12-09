@@ -4,7 +4,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { useFloor } from './data.ts';
 import { useDraftTables } from './draft.ts';
 import { elapsed, useNow } from './now.ts';
-import { AcceptButton, SERVICE_LABELS } from './orders.tsx';
+import { AcceptButton, ReadyList, SERVICE_LABELS } from './orders.tsx';
 import { useCan } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
 
@@ -68,6 +68,7 @@ export function FloorPage() {
           </p>
         }
       />
+      <ReadyList />
       <div className="grid gap-6">
         {groups.map((group) => (
           <section key={group.key ?? 'none'} className="grid gap-2">

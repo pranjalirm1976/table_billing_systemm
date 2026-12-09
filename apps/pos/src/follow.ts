@@ -4,27 +4,31 @@ import type { QueryClient } from '@tanstack/react-query';
 
 /** Which loaded data an event makes out of date. Loading it twice is harmless. */
 export const AFFECTED: Record<string, string[]> = {
-  'settings.changed': ['me', 'tax-registrations', 'qr'],
+  'settings.changed': ['me', 'tax-registrations', 'qr', 'kitchen'],
   'menu.changed': ['menu'],
-  'menu.availability_changed': ['menu'],
-  'stations.changed': ['stations', 'menu'],
+  'menu.availability_changed': ['menu', 'kitchen'],
+  'stations.changed': ['stations', 'menu', 'kitchen', 'printers'],
   'tables.changed': ['floor', 'qr'],
   'table.status_changed': ['floor'],
   'session.opened': ['floor'],
   // Joined and moved tables change the table names on orders too.
-  'session.changed': ['floor', 'orders', 'visit', 'history'],
-  'session.moved': ['floor', 'orders', 'visit', 'history'],
-  'session.merged': ['floor', 'orders', 'visit', 'history'],
+  'session.changed': ['floor', 'orders', 'visit', 'history', 'kitchen'],
+  'session.moved': ['floor', 'orders', 'visit', 'history', 'kitchen'],
+  'session.merged': ['floor', 'orders', 'visit', 'history', 'kitchen'],
   'session.closed': ['floor', 'orders', 'visit'],
   'order.placed': ['orders', 'floor', 'visit'],
-  'order.confirmed': ['orders', 'floor', 'visit', 'history', 'popular'],
+  'order.confirmed': ['orders', 'floor', 'visit', 'history', 'popular', 'kitchen', 'printers'],
   'order.rejected': ['orders', 'floor', 'visit', 'history'],
-  'order.item_cancelled': ['orders', 'floor', 'visit', 'history'],
+  'order.item_cancelled': ['orders', 'floor', 'visit', 'history', 'kitchen', 'printers'],
   'service.requested': ['orders', 'floor'],
   'service.resolved': ['orders', 'floor'],
   'guest.moved': [], // only for guests' phones
-  'device.enrolled': ['devices'],
-  'device.removed': ['devices', 'me'],
+  'device.enrolled': ['devices', 'printers'],
+  'device.removed': ['devices', 'me', 'printers'],
+  // The kitchen's taps: the kitchen screen, the ready list and the dishes of a table.
+  'ticket.changed': ['kitchen', 'orders', 'visit'],
+  'printing.changed': ['printers'],
+  'printing.failed': ['printers'],
 };
 
 /** The part of a browser's EventSource that is used here. */

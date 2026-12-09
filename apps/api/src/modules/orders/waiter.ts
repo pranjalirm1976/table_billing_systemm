@@ -16,6 +16,7 @@ import { approvers } from '../../http/pin.ts';
 import { type StaffContext, staffRoute } from '../../http/routes.ts';
 import { requireBranch, type StaffAuth } from '../../http/session.ts';
 import { liveTablesOf, liveVisitAt, lockVisits, openVisit, requireLive } from '../floor/index.ts';
+import { afterCancel, sendToKitchen } from '../kitchen/index.ts';
 import { loadMenu } from '../menu/index.ts';
 import { cartHash, insertOrder, priceCart } from './place.ts';
 
@@ -104,6 +105,7 @@ export function waiterRoutes(app: FastifyInstance, deps: Deps) {
         decided_at: sql<Date>`now()`,
         placed_at: sql<Date>`now() - make_interval(secs => ${age}::int)`,
       });
+      await sendToKitchen(tx, [order.id]);
       if (opened) emit(visit.branch_id, 'session.opened', opened);
       emit(visit.branch_id, 'order.confirmed', order.id, target);
       return { order_id: order.id, order_no: order.order_no, session_id: target };
@@ -124,7 +126,7 @@ export function waiterRoutes(app: FastifyInstance, deps: Deps) {
       const item = await tx
         .selectFrom('order_items')
         .where('id', '=', params.id)
-        .select(['id', 'item_name', 'quantity', 'cancelled_quantity', 'prep_status'])
+        .select(['id', 'item_name', 'quantity', 'cancelled_quantity', 'prep_status', 'ticket_id'])
         .forUpdate()
         .executeTakeFirstOrThrow();
       const left = item.quantity - item.cancelled_quantity;
@@ -150,7 +152,7 @@ export function waiterRoutes(app: FastifyInstance, deps: Deps) {
         .where('order_id', '=', params.id)
         .where(sql<boolean>`quantity > cancelled_quantity`)
         .orderBy('id')
-        .select(['id', 'item_name', 'quantity', 'cancelled_quantity', 'prep_status'])
+        .select(['id', 'item_name', 'quantity', 'cancelled_quantity', 'prep_status', 'ticket_id'])
         .forUpdate()
         .execute();
       await cancel(
@@ -186,16 +188,19 @@ type Line = {
   quantity: number;
   cancelled_quantity: number;
   prep_status: 'new' | 'accepted' | 'preparing' | 'ready' | 'served' | 'cancelled';
+  ticket_id: string | null;
   take: number;
 };
 type LockedOrder = Awaited<ReturnType<typeof lockOrder>>;
 
-async function cancel(
+/** `kitchen`: the cook says it cannot be made, which needs no manager. */
+export async function cancel(
   { tx, auth, audit, emit, approverId }: StaffContext,
   order: LockedOrder['order'],
   visitId: string | null,
   lines: Line[],
   reason: string,
+  kitchen = false,
 ) {
   if (order.status === 'pending_approval') {
     throw new AppError(409, 'NOT_ACCEPTED', 'This order has not been accepted. Reject it instead.');
@@ -210,7 +215,7 @@ async function cancel(
     }
   }
   const free = order.fresh && lines.every((line) => line.prep_status === 'new');
-  if (!free && !approverId && !auth.permissions.has('orders.cancel_any')) {
+  if (!kitchen && !free && !approverId && !auth.permissions.has('orders.cancel_any')) {
     throw new AppError(403, 'APPROVAL_REQUIRED', 'A manager has to confirm this with their PIN.');
   }
 
@@ -239,6 +244,7 @@ async function cancel(
       .where('id', '=', line.id)
       .execute();
   }
+  await afterCancel(tx, lines, reason);
   const rest = await tx
     .selectFrom('order_items')
     .where('order_id', '=', order.id)

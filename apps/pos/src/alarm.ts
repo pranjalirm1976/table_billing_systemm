@@ -28,10 +28,10 @@ function ring(context: AudioContext) {
 }
 
 /**
- * Rings when `waiting` grows, and again every 20 seconds until nothing waits. Browsers
+ * Rings when `waiting` grows, and unless `again` is false, every 20 seconds until nothing waits. Browsers
  * allow sound only after a tap, so `blocked` tells the screen to ask for one.
  */
-export function useAlarm(waiting: number, active: boolean) {
+export function useAlarm(waiting: number, active: boolean, again = true) {
   const [blocked, setBlocked] = useState(false);
   const [muted, setMuted] = useState(() => localStorage.getItem(MUTED) === '1');
   const before = useRef(0);
@@ -64,10 +64,11 @@ export function useAlarm(waiting: number, active: boolean) {
       if (audio?.state === 'running') ring(audio);
     };
     if (grew) play();
+    if (!again) return;
     const timer = setInterval(play, AGAIN_MS);
     return () => clearInterval(timer);
     // `grew` belongs to this value of `waiting`, and must not restart the timer by itself.
-  }, [waiting, on]);
+  }, [waiting, on, again]);
 
   return {
     blocked: on && blocked,

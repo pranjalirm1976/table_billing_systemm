@@ -1,4 +1,4 @@
-import type { GuestHome, GuestVisit, OrderStatus, ServiceKind } from '@pos/contracts';
+import type { GuestHome, GuestVisit, OrderStatus, PrepStatus, ServiceKind } from '@pos/contracts';
 import { api, Button, formatRupees, useAction } from '@pos/ui';
 
 /** Only what the restaurant has really done. "Sent" is not "accepted". */
@@ -7,6 +7,12 @@ const STATUS: Record<OrderStatus, string> = {
   confirmed: 'Accepted',
   rejected: 'Not accepted',
   cancelled: 'Cancelled',
+};
+/** Shown once the kitchen has really started. */
+const PREP: Partial<Record<PrepStatus, string>> = {
+  preparing: 'Preparing',
+  ready: 'Ready, on its way',
+  served: 'Served',
 };
 const LATE_SECONDS = 180;
 
@@ -79,6 +85,13 @@ export function TableView({ home, setVisit }: { home: GuestHome; setVisit: (visi
                         {(item.size || item.options.length > 0 || item.instructions) && (
                           <span className="block text-sm text-quiet">
                             {[item.size, ...item.options, item.instructions].filter(Boolean).join(', ')}
+                          </span>
+                        )}
+                        {order.status === 'confirmed' && item.quantity > 0 && PREP[item.status] && (
+                          <span
+                            className={`block text-sm ${item.status === 'ready' ? 'font-semibold text-brand' : 'text-quiet'}`}
+                          >
+                            {PREP[item.status]}
                           </span>
                         )}
                         {item.cancelled && !refused && (

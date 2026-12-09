@@ -1,7 +1,7 @@
 import type { Station } from '@pos/contracts';
 import { api, Button, Dialog, Field, Form, Section, useAction } from '@pos/ui';
 import { useState } from 'react';
-import { useBranchId, useRefresh, useStations } from './data.ts';
+import { useBranchId, useKitchen, useRefresh, useStations } from './data.ts';
 import { SettingsTabs } from './settings-tabs.tsx';
 import { Loading, PageTitle } from './shell.tsx';
 
@@ -47,6 +47,7 @@ export function KitchenSettings() {
           <Loading query={query} />
         )}
       </Section>
+      <KitchenScreen />
       {open && (
         <Dialog title={open === 'new' ? 'Add station' : open.name} onClose={() => setOpen(null)}>
           <StationForm station={open === 'new' ? undefined : open} onSaved={() => setOpen(null)} />
@@ -99,5 +100,46 @@ function StationForm({ station, onSaved }: { station?: Station; onSaved: () => v
         </div>
       )}
     </div>
+  );
+}
+
+/** How many taps a ticket takes. Small kitchens skip "started". */
+function KitchenScreen() {
+  const branchId = useBranchId();
+  const board = useKitchen();
+  const refresh = useRefresh('kitchen');
+  const { run, busy, error } = useAction();
+  return (
+    <Section
+      title="Kitchen screen"
+      intro="Open this app on a tablet in the kitchen, signed in as kitchen staff. New tickets appear there and ring."
+    >
+      {board.data ? (
+        <label className="flex min-h-12 items-start gap-3">
+          <input
+            type="checkbox"
+            checked={board.data.one_tap}
+            disabled={busy}
+            onChange={(event) => {
+              const one_tap = event.target.checked;
+              void run(async () => {
+                await api.put(`/branches/${branchId}/kitchen`, { one_tap });
+                await refresh();
+              });
+            }}
+            className="mt-1 size-5 accent-brand"
+          />
+          <span>
+            One tap per ticket
+            <span className="block text-sm text-quiet">
+              Tickets go straight to Ready, without Start. For kitchens that cook each order as it comes.
+            </span>
+          </span>
+        </label>
+      ) : (
+        <Loading query={board} />
+      )}
+      {error}
+    </Section>
   );
 }

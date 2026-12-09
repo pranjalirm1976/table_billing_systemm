@@ -1,8 +1,21 @@
 import type { StaffOrder } from '@pos/contracts';
-import { sql } from 'kysely';
+import { type RawBuilder, sql } from 'kysely';
 import type { Tx } from '../../db/index.ts';
 
 type Loaded = StaffOrder & { guest_session_id: string | null; waiting_seconds: number };
+
+/**
+ * The tables where the party sits, or sat when it left: closing does not rename them.
+ * Those are the ones freed by the closing itself, at its `now()`: a move that committed
+ * while the closing waited has a later time, so "the latest release" would be wrong.
+ */
+export const tablesOf = (visitId: RawBuilder<unknown> | ReturnType<typeof sql.ref>) => sql<string>`coalesce((
+  select string_agg(t.label, ' + ' order by length(t.label), t.label)
+  from app.table_session_tables st
+  join app.dining_tables t on t.id = st.table_id
+  join app.table_sessions v on v.id = st.session_id
+  where st.session_id = ${visitId}
+    and st.released_at is not distinct from v.closed_at), '')`;
 
 /** Orders with their dishes, in the order of `ids`. */
 export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
@@ -23,16 +36,7 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
       's.display_name as decided_by',
       'c.display_name as taken_by',
       sql<number>`extract(epoch from now() - o.placed_at)::int`.as('waiting_seconds'),
-      // The tables where the party sits, or sat when it left: closing does not rename them.
-      // Those are the ones freed by the closing itself, at its `now()`: a move that committed
-      // while the closing waited has a later time, so "the latest release" would be wrong.
-      sql<string>`coalesce((
-        select string_agg(t.label, ' + ' order by length(t.label), t.label)
-        from app.table_session_tables st
-        join app.dining_tables t on t.id = st.table_id
-        join app.table_sessions v on v.id = st.session_id
-        where st.session_id = o.table_session_id
-          and st.released_at is not distinct from v.closed_at), '')`.as('table'),
+      tablesOf(sql.ref('o.table_session_id')).as('table'),
     ])
     .execute();
   const items = await tx
@@ -46,6 +50,7 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
       'i.variant_name',
       'i.food_type',
       'i.instructions',
+      'i.prep_status',
       sql<number>`i.quantity - i.cancelled_quantity`.as('quantity'),
       'i.cancelled_quantity',
       sql<string | null>`(
@@ -71,6 +76,7 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
         options: i.options,
         instructions: i.instructions,
         total_paise: Number(i.total_paise),
+        status: i.prep_status,
       }));
       return [
         order.id,

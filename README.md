@@ -35,6 +35,19 @@ The phone and the computer must be in the same Wi-Fi. Say the computer's address
 
 Guests can order only while a till or waiter phone is connected and its screen is on.
 
+### Kitchen screen and printers
+
+Open the restaurant app on a tablet in the kitchen, connected under Settings as "Kitchen screen", and sign in as kitchen staff: it opens on the kitchen screen. Tap it once, so the browser allows sound.
+
+Kitchen slips print through the print agent, on a computer in the same network as the printers. Under Settings, Printers, add the printer's address and get a code, then on that computer:
+
+```powershell
+node apps/print-agent/src/main.ts enrol http://localhost:5173 ABCD-1234
+node apps/print-agent/src/main.ts run
+```
+
+It prints ESC/POS over port 9100, the raw port of almost every network thermal printer. A packaged Windows service does not exist yet.
+
 ### Create a Super Admin
 
 `npx supabase status` shows the local `SECRET_KEY`. In PowerShell:
@@ -53,7 +66,7 @@ Two-step login is set up at the first visit.
 |---|---|
 | `npm run lint` · `npm run typecheck` · `npm run build` | Static checks |
 | `npm test` | API, tenant isolation, login service. Uses its own database |
-| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, guests who order by phone, and waiters at work, including the built till taking an order without a connection, in real browsers. Leaves test restaurants in the local database |
+| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, guests who order by phone, and waiters at work, including the built till taking an order without a connection, and a kitchen that cooks from its screen while a print agent prints to a pretend printer that is unplugged on the way, in real browsers. Leaves test restaurants in the local database |
 | `npm run test:load` | 200 guests order at 40 tables, on bad connections. Uses the test database |
 | `npm run test:random -- 1000 6` | The randomised test: waiters, tills and phones order, move, join, close and lose their connection at random, and every screen must then show what the database holds. 1,000 seeds, 6 at a time. `SEED=n` starts elsewhere; `-- 10,42` repeats exactly those seeds; `DEBUG=1` prints the screens of a failure (slower, so it can cause failures of its own). Uses the test database: run nothing else on it meanwhile |
 
@@ -62,6 +75,7 @@ Two-step login is set up at the first visit.
 | Folder | Contents |
 |---|---|
 | `apps/api` | API and worker. Modules import each other only through their `index.ts` |
+| `apps/print-agent` | Collects print jobs from the API and sends them to the printers. Plain Node: it uses the shared shapes and nothing else |
 | `apps/pos`, `apps/admin`, `apps/guest` | Web apps. The guest menu must stay small: it uses Preact and no other library |
 | `packages/contracts` | Request and response shapes, shared by API and apps |
 | `packages/domain` | Calculations without a server: money, reading a menu from a spreadsheet |
