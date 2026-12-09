@@ -45,6 +45,9 @@ const statusOf = (shape: { status?: number }, value: unknown) => shape.status ??
 
 // ── Staff ───────────────────────────────────────────────────────────────────
 
+/** `visitId` also tells the phones of the guests at that table. */
+type Emit = (branchId: string, type: string, entityId: string | null, visitId?: string | null) => void;
+
 export type StaffContext = {
   tx: Tx;
   auth: StaffAuth;
@@ -52,7 +55,7 @@ export type StaffContext = {
   reply: FastifyReply;
   audit: (entry: Omit<AuditInput, 'actor_type'>) => Promise<void>;
   /** Sent last, just before commit: it holds the branch's event counter. */
-  emit: (branchId: string, type: string, entityId: string | null, payload?: object) => void;
+  emit: Emit;
 };
 
 export function staffRoute<B extends Schema = undefined, P extends Schema = undefined, Q extends Schema = undefined>(
@@ -73,7 +76,7 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
       const result = await asStaff(deps, request, async (tx, auth) => {
         if (shape.access !== 'any_staff') requirePermission(auth, shape.access);
         const inputs = readInputs(shape, request);
-        const events: Parameters<StaffContext['emit']>[] = [];
+        const events: Parameters<Emit>[] = [];
 
         const run = async () => {
           const value = await shape.handler({
@@ -172,6 +175,75 @@ export async function asDevice<T>(
   );
   if (!result) throw notEnrolled();
   return result.value;
+}
+
+// ── Guest who scanned a code ────────────────────────────────────────────────
+
+export type GuestAuth = {
+  guest_session_id: string;
+  restaurant_id: string;
+  branch_id: string;
+  table_id: string;
+  table_session_id: string | null;
+};
+
+export async function asGuest<T>(
+  deps: Deps,
+  request: FastifyRequest,
+  work: (tx: Tx, guest: GuestAuth) => Promise<T>,
+): Promise<T> {
+  const token = request.cookies[COOKIES.guest];
+  const ended = () => new AppError(401, 'SCAN_AGAIN', 'Please scan the code on your table again.');
+  if (!token) throw ended();
+  const result = await withResolvedTenant(
+    deps.db,
+    async (tx) => (await sql<GuestAuth>`select * from app.resolve_guest(${sha256(token)})`.execute(tx)).rows[0],
+    async (tx, guest) => ({ value: await work(tx, guest) }),
+  );
+  if (!result) throw ended();
+  return result.value;
+}
+
+export function guestRoute<B extends Schema = undefined, P extends Schema = undefined, Q extends Schema = undefined>(
+  app: FastifyInstance,
+  deps: Deps,
+  shape: Shape<B, P, Q> & {
+    /** Requests per minute from one phone. */
+    limit: number;
+    handler: (ctx: Inputs<B, P, Q> & { tx: Tx; guest: GuestAuth; reply: FastifyReply; emit: Emit }) => Promise<unknown>;
+  },
+) {
+  app.route({
+    method: shape.method,
+    url: shape.url,
+    config: {
+      access: 'guest',
+      rateLimit: {
+        max: shape.limit,
+        timeWindow: 60_000,
+        keyGenerator: (request: FastifyRequest) => {
+          const token = request.cookies[COOKIES.guest];
+          return `${shape.url}:${token ? sha256(token).toString('base64') : request.ip}`;
+        },
+      },
+    },
+    handler: async (request, reply) => {
+      const inputs = readInputs(shape, request);
+      const value = await asGuest(deps, request, async (tx, guest) => {
+        const events: Parameters<Emit>[] = [];
+        const result = await shape.handler({
+          ...inputs,
+          tx,
+          guest,
+          reply,
+          emit: (...event) => void events.push(event),
+        });
+        for (const event of events) await emitEvent(tx, ...event);
+        return result;
+      });
+      return reply.status(statusOf(shape, value)).send(value);
+    },
+  });
 }
 
 // ── No login: sign-up, login, device screens ────────────────────────────────

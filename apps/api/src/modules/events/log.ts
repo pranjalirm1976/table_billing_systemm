@@ -20,7 +20,7 @@ export async function readEvents(
   tx: Tx,
   branchId: string,
   after: number,
-): Promise<{ reset: boolean; last_seq: number; events: BranchEvent[] }> {
+): Promise<{ reset: boolean; last_seq: number; events: (BranchEvent & { table_session_id: string | null })[] }> {
   const lastSeq = await currentSeq(tx, branchId);
   if (after === lastSeq) return { reset: false, last_seq: lastSeq, events: [] };
   const rows = await tx
@@ -30,7 +30,7 @@ export async function readEvents(
     .where('seq', '<=', String(lastSeq))
     .orderBy('seq')
     .limit(BATCH)
-    .select(['seq', 'type', 'entity_id', 'payload'])
+    .select(['seq', 'type', 'entity_id', 'table_session_id', 'payload'])
     .execute();
   const events = rows.map((row) => ({ ...row, seq: Number(row.seq) }));
   if (events[0]?.seq !== after + 1) return { reset: true, last_seq: lastSeq, events: [] };

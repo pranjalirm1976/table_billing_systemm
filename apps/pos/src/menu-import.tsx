@@ -1,12 +1,12 @@
 import type { FoodType } from '@pos/contracts';
 import { type DraftDish, type ImportResult, parseMenu } from '@pos/domain';
-import { api, Button, Notice, useAction } from '@pos/ui';
+import { api, Button, FOOD_LABELS, FoodMark, Notice, useAction } from '@pos/ui';
 import { Link } from '@tanstack/react-router';
 import Papa from 'papaparse';
 import { useState } from 'react';
 import readExcel from 'read-excel-file/browser';
 import { useMenu, useRefresh } from './data.ts';
-import { FOOD_LABELS, FoodMark, priceText } from './dish-parts.tsx';
+import { priceText } from './dish-parts.tsx';
 import { PageTitle } from './shell.tsx';
 
 const TEMPLATE = [

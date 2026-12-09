@@ -125,7 +125,7 @@ for update of s;
 -- 4. None? Create it, attach the table. Then link this guest.
 -- 5. Check stock, read current prices, compute the total, compare with what the guest saw.
 -- 6. order_no := app.next_counter(...); insert the order, items and modifiers.
--- 7. If confirmed: insert the tickets and print jobs.
+-- 7. If confirmed: insert the tickets and print jobs (from Phase 5).
 -- 8. Always last: select app.emit_event(...);
 commit;
 ```
@@ -153,7 +153,7 @@ Locks are always taken in the same order: **table → session → order item →
 
 | Situation | Result |
 |---|---|
-| Code was replaced | "This code was replaced, please ask staff" |
+| Code was replaced | "This code does not work. Please ask our staff" |
 | Table deleted or restaurant suspended | Same, with no details |
 | Valid code, earlier party has left | A fresh guest session. Earlier orders are not visible |
 | Valid code, photographed, scanned from home | Menu opens. A first order waits for staff, who see an empty table and reject it |

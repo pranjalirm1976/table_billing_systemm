@@ -196,7 +196,7 @@ Supabase figures come from its [pricing page](https://supabase.com/pricing.md). 
 
 | Layer | Choice |
 |---|---|
-| Web apps | React, TypeScript, Vite, Tailwind CSS, TanStack Query and Router |
+| Web apps | React, TypeScript, Vite, Tailwind CSS, TanStack Query and Router. The guest menu is built with Preact, which is compatible and needs 16 KB instead of 77 KB |
 | Local storage | IndexedDB through Dexie, service worker |
 | API | Node.js LTS, Fastify, Zod for validation shared with the web apps |
 | Data | PostgreSQL 17 (Supabase), Kysely, plain SQL migrations |

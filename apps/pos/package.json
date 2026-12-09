@@ -17,6 +17,7 @@
     "papaparse": "^5.7.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "read-excel-file": "^9.3.25"
+    "read-excel-file": "^9.3.25",
+    "uqr": "^0.1.3"
   }
 }

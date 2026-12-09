@@ -2,6 +2,8 @@
 import { type DeviceHome, STATES } from '@pos/contracts';
 import { api, Button, Entrance, Field, Form, type FormValues, Notice, RequestError, Select } from '@pos/ui';
 import { useEffect, useState } from 'react';
+import { useAlarm } from './alarm.ts';
+import { useHeartbeat } from './live.ts';
 
 type Page = 'login' | 'signup' | 'reset' | 'connect';
 type Login = { email: string; password: string; totp?: string };
@@ -275,6 +277,8 @@ function ConnectDevice({ onDone, back }: { onDone: () => void; back: React.React
 
 export function PinScreen({ home, onSignedIn }: { home: DeviceHome; onSignedIn: () => void }) {
   const [person, setPerson] = useState<DeviceHome['staff'][number] | null>(null);
+  const waiting = useHeartbeat(true, 10);
+  const { blocked } = useAlarm(waiting, true);
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-2xl content-center gap-6 px-5 py-8">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
@@ -283,6 +287,14 @@ export function PinScreen({ home, onSignedIn }: { home: DeviceHome; onSignedIn: 
           {home.branch_name}, {home.device.name}
         </p>
       </header>
+      {waiting > 0 && (
+        <Notice tone="wait">
+          <strong className="text-xl">
+            {waiting === 1 ? '1 order or call is' : `${waiting} orders or calls are`} waiting.
+          </strong>{' '}
+          {blocked && 'Tap anywhere to turn on the sound.'}
+        </Notice>
+      )}
       {person ? (
         <PinPad person={person} onBack={() => setPerson(null)} onSignedIn={onSignedIn} />
       ) : home.staff.length ? (

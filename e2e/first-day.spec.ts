@@ -24,7 +24,7 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   await expect(owner.getByLabel('Password')).toHaveAttribute('aria-invalid', 'true');
   await picture(owner, '02-signup-error');
   await finishSignUp(owner, email);
-  await expect(owner.getByText('7 steps left to get ready')).toBeVisible();
+  await expect(owner.getByText('8 steps left to get ready')).toBeVisible();
   await picture(owner, '03-home');
 
   await owner.getByRole('link', { name: 'Staff', exact: true }).click();

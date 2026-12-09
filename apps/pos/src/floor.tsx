@@ -1,8 +1,10 @@
 import type { FloorTable, TableStatus } from '@pos/contracts';
-import { api, Button, Dialog, Field, Form, useAction } from '@pos/ui';
+import { api, Button, Dialog, Field, Form, formatClock, formatRupees, useAction } from '@pos/ui';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
-import { useFloor, useRefresh } from './data.ts';
+import { useState } from 'react';
+import { useFloor, useRefresh, useVisitOrders } from './data.ts';
+import { elapsed, useNow } from './now.ts';
+import { AcceptButton, Decide, DoneButton, OrderLines, orderStatus, SERVICE_LABELS } from './orders.tsx';
 import { useCan } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
 
@@ -23,21 +25,6 @@ const LOOK: Record<TableStatus, string> = {
   cleaning: 'border-dashed border-quiet bg-surface text-quiet',
   blocked: 'border-dashed border-line bg-surface text-quiet',
 };
-
-function useNow() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 20_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
-}
-
-/** 72 minutes → '1:12'. A tablet with a slow clock must not show a negative time. */
-function elapsed(since: string, now: number) {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(since)) / 60_000));
-  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
-}
 
 export function FloorPage() {
   const can = useCan();
@@ -83,8 +70,15 @@ export function FloorPage() {
             {groups.length > 1 && <h2 className="font-semibold">{group.name || 'Other tables'}</h2>}
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2">
               {group.tables.map((table) => (
-                <li key={table.id}>
+                <li key={table.id} className="grid content-start">
                   <Tile table={table} now={now} onOpen={() => setOpenId(table.id)} />
+                  {table.waiting && can('orders.approve') && (
+                    <AcceptButton
+                      ids={table.waiting.order_ids}
+                      label={`Accept ${formatRupees(table.waiting.total_paise)}`}
+                      className="rounded-t-none !px-1"
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -93,6 +87,18 @@ export function FloorPage() {
       </div>
       {open && (
         <Dialog title={`Table ${open.label}`} onClose={() => setOpenId(null)}>
+          {open.requests.length > 0 && (
+            <div className="mb-5 grid gap-2">
+              {open.requests.map(({ id, kind }) => (
+                <DoneButton
+                  key={id}
+                  id={id}
+                  label={`${SERVICE_LABELS[kind]}: done`}
+                  className="!border-wait !bg-wait-soft text-wait"
+                />
+              ))}
+            </div>
+          )}
           {open.session ? (
             <Visit table={open} now={now} onDone={() => setOpenId(null)} />
           ) : (
@@ -106,15 +112,23 @@ export function FloorPage() {
 
 const guestsText = (count?: number | null) => (count ? `${count} ${count === 1 ? 'guest' : 'guests'}` : '');
 
+/** Someone at this table waits for a person. Says which of the things is the most urgent. */
+const callOf = (table: FloorTable) =>
+  table.waiting ? 'New order' : table.requests.map((r) => SERVICE_LABELS[r.kind]).join(', ');
+
 function Tile({ table, now, onOpen }: { table: FloorTable; now: number; onOpen: () => void }) {
+  const call = callOf(table);
+  const total = table.session?.total_paise;
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={[`Table ${table.label}`, STATUS[table.status], guestsText(table.session?.guest_count)]
+      aria-label={[`Table ${table.label}`, STATUS[table.status], guestsText(table.session?.guest_count), call]
         .filter(Boolean)
         .join(', ')}
-      className={`flex min-h-24 w-full flex-col justify-between rounded-base border p-3 sm:min-h-28 text-left ${LOOK[table.status]}`}
+      className={`flex min-h-24 w-full flex-col justify-between rounded-base border p-3 sm:min-h-28 text-left ${
+        call ? LOOK.billing : LOOK[table.status]
+      } ${table.waiting ? 'rounded-b-none' : ''}`}
     >
       <span className="flex items-start justify-between gap-2">
         <span className={`text-3xl leading-none font-semibold ${table.status === 'available' ? 'text-ink' : ''}`}>
@@ -123,13 +137,16 @@ function Tile({ table, now, onOpen }: { table: FloorTable; now: number; onOpen: 
         {table.session && <span className="tabular-nums">{elapsed(table.session.opened_at, now)}</span>}
       </span>
       <span className="flex items-end justify-between gap-2">
-        {table.status === 'occupied' ? (
+        {call ? (
+          <strong>{call}</strong>
+        ) : table.status === 'occupied' ? (
           // The colour and the time say that someone sits here.
           <span className="font-semibold">{guestsText(table.session?.guest_count) || STATUS.occupied}</span>
         ) : (
           <span className={table.status === 'available' ? '' : 'font-semibold'}>{STATUS[table.status]}</span>
         )}
-        {table.status === 'available' && <span className="text-sm">{table.seats} seats</span>}
+        {table.status === 'available' && !call && <span className="text-sm">{table.seats} seats</span>}
+        {Boolean(total) && !call && <span className="tabular-nums">{formatRupees(total ?? 0)}</span>}
       </span>
     </button>
   );
@@ -207,7 +224,7 @@ function Visit({ table, now, onDone }: { table: FloorTable; now: number; onDone:
   const { run, busy, error } = useAction();
   const { session } = table;
   if (!session) return null;
-  const guests = session.guest_count ?? 1;
+  const guests = session.guest_count ?? 0; // unknown after a scan
   const change = (guest_count: number) =>
     run(async () => {
       await api.patch(`/sessions/${session.id}`, { guest_count });
@@ -216,9 +233,9 @@ function Visit({ table, now, onDone }: { table: FloorTable; now: number; onDone:
   return (
     <div className="grid gap-5">
       <p className="text-quiet">
-        Seated at {new Date(session.opened_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}, for{' '}
-        {elapsed(session.opened_at, now)} h
+        Seated at {formatClock(session.opened_at)}, for {elapsed(session.opened_at, now)} h
       </p>
+      <VisitOrders visitId={session.id} total={session.total_paise} />
       <div className="flex items-center gap-3">
         <span className="font-medium">Guests</span>
         <Button
@@ -229,7 +246,7 @@ function Visit({ table, now, onDone }: { table: FloorTable; now: number; onDone:
         >
           −
         </Button>
-        <output className="min-w-8 text-center text-xl font-semibold tabular-nums">{guests}</output>
+        <output className="min-w-8 text-center text-xl font-semibold tabular-nums">{guests || '?'}</output>
         <Button look="plain" aria-label="One guest more" disabled={busy} onClick={() => change(guests + 1)}>
           +
         </Button>
@@ -249,5 +266,34 @@ function Visit({ table, now, onDone }: { table: FloorTable; now: number; onDone:
         Guests left, free table {table.label}
       </Button>
     </div>
+  );
+}
+
+function VisitOrders({ visitId, total }: { visitId: string; total: number }) {
+  const { data: orders } = useVisitOrders(visitId);
+  if (!orders?.length) return null;
+  return (
+    <section className="grid gap-4">
+      {orders.map((order) => (
+        <div key={order.id} className="grid gap-2 border-t border-line pt-3">
+          <h3 className="flex justify-between gap-4 text-sm">
+            <span className={order.status === 'pending_approval' ? 'font-semibold text-wait' : 'text-quiet'}>
+              {orderStatus(order)}
+            </span>
+            <span className="text-quiet">
+              Order {order.order_no}, {formatClock(order.placed_at)}
+            </span>
+          </h3>
+          <div className={order.status === 'rejected' ? 'text-quiet line-through' : ''}>
+            <OrderLines order={order} />
+          </div>
+          {order.status === 'pending_approval' && <Decide order={order} />}
+        </div>
+      ))}
+      <p className="flex justify-between gap-4 border-t-2 border-ink pt-2 text-lg font-semibold">
+        <span>Accepted so far</span>
+        <span className="tabular-nums">{formatRupees(total)}</span>
+      </p>
+    </section>
   );
 }

@@ -5,7 +5,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect } from '../src/db/index.ts';
 import { testUrl } from './global-setup.ts';
-import { CODE, newEmail, newRestaurant, ORIGIN, ok, ownerSql, PASSWORD, signUp, startApp } from './helpers.ts';
+import { CODE, listen, newEmail, newRestaurant, ok, ownerSql, PASSWORD, signUp, startApp } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startApp>>;
 const db = ownerSql();
@@ -90,49 +90,6 @@ describe('settings and history', () => {
     expect(saved.tax_registration.scheme).toBe('regular');
   });
 });
-
-type Message = { event: string; id: number; data: { type?: string }; at: number };
-
-/** Reads a live stream the way a browser does. */
-async function listen(base: string, path: string, cookies: Record<string, string>, headers = {}) {
-  const abort = new AbortController();
-  const cookie = Object.entries(cookies)
-    .map(([name, value]) => `${name}=${value}`)
-    .join('; ');
-  const response = await fetch(`${base}/v1${path}`, {
-    signal: abort.signal,
-    headers: { origin: ORIGIN, cookie, ...headers },
-  });
-  const messages: Message[] = [];
-  const read = async () => {
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for await (const chunk of response.body ?? []) {
-      buffer += decoder.decode(chunk, { stream: true });
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() ?? '';
-      for (const part of parts) {
-        const field = (name: string) => part.match(new RegExp(`^${name}: (.*)$`, 'm'))?.[1] ?? '';
-        messages.push({
-          event: field('event'),
-          id: Number(field('id')),
-          data: JSON.parse(field('data')),
-          at: Date.now(),
-        });
-      }
-    }
-  };
-  const reading = response.ok ? read().catch(() => {}) : Promise.resolve();
-  return {
-    status: response.status,
-    messages,
-    changes: () => messages.filter((m) => m.event === 'change'),
-    stop: async () => {
-      abort.abort();
-      await reading;
-    },
-  };
-}
 
 describe('live updates', () => {
   let base: string;

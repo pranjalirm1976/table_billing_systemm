@@ -177,6 +177,12 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
           .set({ last_seen_at: sql<Date>`now()` })
           .where('id', '=', device.device_id)
           .execute();
+        // A locked till must still ring, so it learns the number and nothing more.
+        const { rows } = await sql<{ waiting: number }>`select (
+          (select count(*) from app.orders where branch_id = ${device.branch_id} and status = 'pending_approval')
+          + (select count(*) from app.service_requests where branch_id = ${device.branch_id} and resolved_at is null)
+        )::int as waiting`.execute(tx);
+        return { waiting: device.kind === 'kds' ? 0 : (rows[0]?.waiting ?? 0) };
       }),
   });
 

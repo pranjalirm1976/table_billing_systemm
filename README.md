@@ -1,6 +1,6 @@
 # Restaurant POS and QR ordering
 
-Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Phase 1 (accounts, staff, devices, Super Admin) and Phase 2 (tables, menu, taxes) are built.
+Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Phase 1 (accounts, staff, devices, Super Admin), Phase 2 (tables, menu, taxes) and Phase 3 (guests order by QR code) are built.
 
 ## Run it on your computer
 
@@ -19,10 +19,21 @@ Then start each of these in its own terminal:
 npm run dev:api
 npm run dev:pos       # restaurant app: http://localhost:5173
 npm run dev:admin     # Super Admin:    http://localhost:5174
+npm run dev:guest     # guest menu:     http://localhost:5175, opened with a table's code
 npm run dev:worker    # optional: ends trials, deletes old events
 ```
 
 Emails are not really sent. Read the sign-up codes at http://localhost:54324.
+
+### Try it with a real phone
+
+The phone and the computer must be in the same Wi-Fi. Say the computer's address is 192.168.1.20:
+
+1. In `.env` set `GUEST_URL=http://192.168.1.20:5175` and restart `npm run dev:api`.
+2. Start the guest menu with `npm run dev:guest -- -- --host`.
+3. In the restaurant app open Settings, QR ordering, and scan a code from the screen.
+
+Guests can order only while a till or waiter phone is connected and its screen is on.
 
 ### Create a Super Admin
 
@@ -42,14 +53,15 @@ Two-step login is set up at the first visit.
 |---|---|
 | `npm run lint` · `npm run typecheck` · `npm run build` | Static checks |
 | `npm test` | API, tenant isolation, login service. Uses its own database |
-| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu and its first guests, in real browsers. Leaves test restaurants in the local database |
+| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, and guests who order by phone, in real browsers. Leaves test restaurants in the local database |
+| `npm run test:load` | 200 guests order at 40 tables, on bad connections. Uses the test database |
 
 ## Where things are
 
 | Folder | Contents |
 |---|---|
 | `apps/api` | API and worker. Modules import each other only through their `index.ts` |
-| `apps/pos`, `apps/admin` | Web apps |
+| `apps/pos`, `apps/admin`, `apps/guest` | Web apps. The guest menu must stay small: it uses Preact and no other library |
 | `packages/contracts` | Request and response shapes, shared by API and apps |
 | `packages/domain` | Calculations without a server: money, reading a menu from a spreadsheet |
 | `packages/ui` | Design tokens, form parts, API client |

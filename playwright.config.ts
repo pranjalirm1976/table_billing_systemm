@@ -10,5 +10,6 @@ export default defineConfig({
     { command: 'node --env-file=.env apps/api/src/server.ts', url: 'http://127.0.0.1:4000/health' },
     { command: 'npm run dev:pos', url: 'http://localhost:5173' },
     { command: 'npm run dev:admin', url: 'http://localhost:5174' },
+    { command: 'npm run dev:guest', url: 'http://localhost:5175' },
   ].map((server) => ({ ...server, reuseExistingServer: !process.env.CI })),
 });

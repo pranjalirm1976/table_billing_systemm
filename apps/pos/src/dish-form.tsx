@@ -1,8 +1,20 @@
 import type { Dish, Menu } from '@pos/contracts';
-import { api, Button, Field, Form, Notice, RadioGroup, RequestError, Select, useAction } from '@pos/ui';
+import {
+  api,
+  Button,
+  Field,
+  FOOD_LABELS,
+  FoodMark,
+  Form,
+  Notice,
+  RadioGroup,
+  RequestError,
+  Select,
+  useAction,
+} from '@pos/ui';
 import { useRef, useState } from 'react';
 import { useBranchId, useRefresh, useStations, useTaxGroups } from './data.ts';
-import { FOOD_LABELS, FoodMark, TaxSelect, usePricedRows } from './dish-parts.tsx';
+import { TaxSelect, usePricedRows } from './dish-parts.tsx';
 import { Loading } from './shell.tsx';
 
 type Props = { menu: Menu; dish?: Dish; categoryId?: string; onSaved: () => void };

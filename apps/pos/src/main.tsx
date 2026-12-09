@@ -14,11 +14,12 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
-import { useHeartbeat } from './live.ts';
 import { MenuPage } from './menu.tsx';
+import { OrdersPage } from './orders.tsx';
 import { finishLeaving, MeContext } from './session.ts';
 import { SettingsPage } from './settings.tsx';
 import { KitchenSettings } from './settings-kitchen.tsx';
+import { QrSettings } from './settings-qr.tsx';
 import { TableSettings } from './settings-tables.tsx';
 import { TaxSettings } from './settings-tax.tsx';
 import { Loading, Shell } from './shell.tsx';
@@ -46,6 +47,7 @@ const page = (path: string, component: RouteComponent) => createRoute({ getParen
 const router = createRouter({
   routeTree: root.addChildren([
     page('/', HomePage),
+    page('/orders', OrdersPage),
     page('/menu', MenuPage),
     // Reading spreadsheets needs a lot of code that nobody else has to download.
     page(
@@ -54,6 +56,7 @@ const router = createRouter({
     ),
     page('/sold-out', SoldOutPage),
     page('/settings/tables', TableSettings),
+    page('/settings/qr', QrSettings),
     page('/settings/taxes', TaxSettings),
     page('/settings/kitchen', KitchenSettings),
     page('/staff', StaffPage),
@@ -82,7 +85,6 @@ function App() {
     enabled: me.data === null,
     staleTime: 0,
   });
-  useHeartbeat(me.data === null && Boolean(device.data));
 
   if (me.data) {
     return (

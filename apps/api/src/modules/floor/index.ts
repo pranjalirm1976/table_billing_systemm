@@ -4,6 +4,7 @@ import {
   type Floor,
   idParams,
   manualStatusBody,
+  type ServiceKind,
   seatBody,
   sessionUpdateBody,
   type TableStatus,
@@ -16,6 +17,7 @@ import type { Tx } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
 import { AppError, fieldError, found, unique } from '../../http/errors.ts';
 import { staffRoute } from '../../http/routes.ts';
+import { newQrToken } from '../../http/secrets.ts';
 import { requireBranch, type StaffAuth } from '../../http/session.ts';
 
 const LABEL_TAKEN = ['dining_tables_label_key', 'label', 'There is already a table with this name'] as const;
@@ -43,12 +45,55 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
         .select(['table_id', 'area_id', 'label', 'seats', 'status', 'session_id', 'opened_at', 'guest_count'])
         .$narrowType<{ table_id: string; label: string; seats: number; status: TableStatus }>()
         .execute();
+      const visits = tables.flatMap((t) => t.session_id ?? []);
+      const totals = visits.length
+        ? await tx
+            .selectFrom('v_session_running_total')
+            .where('table_session_id', 'in', visits)
+            .select(['table_session_id', 'items_total_paise'])
+            .execute()
+        : [];
+      const waiting = await tx
+        .selectFrom('orders as o')
+        .innerJoin('order_items as i', 'i.order_id', 'o.id')
+        .where('o.branch_id', '=', params.id)
+        .where('o.status', '=', 'pending_approval')
+        .groupBy('o.table_session_id')
+        .select([
+          'o.table_session_id',
+          sql<string[]>`array_agg(distinct o.id)`.as('order_ids'),
+          sql<string>`sum(i.quantity * (i.unit_price_paise + i.modifiers_paise))`.as('total_paise'),
+        ])
+        .execute();
+      const requests = await tx
+        .selectFrom('service_requests')
+        .where('branch_id', '=', params.id)
+        .where('resolved_at', 'is', null)
+        .orderBy('created_at')
+        .select(['id', 'kind', 'table_id'])
+        .$narrowType<{ kind: ServiceKind }>()
+        .execute();
+      const totalOf = new Map(totals.map((t) => [t.table_session_id, Number(t.items_total_paise)]));
+      const waitingOf = new Map(
+        waiting.map((w) => [w.table_session_id, { order_ids: w.order_ids, total_paise: Number(w.total_paise) }]),
+      );
+      const requestsOf = Map.groupBy(requests, (r) => r.table_id);
       return {
         areas,
         tables: tables.map(({ table_id, session_id, opened_at, guest_count, ...table }) => ({
           ...table,
           id: table_id,
-          session: session_id && opened_at ? { id: session_id, opened_at: opened_at.toISOString(), guest_count } : null,
+          session:
+            session_id && opened_at
+              ? {
+                  id: session_id,
+                  opened_at: opened_at.toISOString(),
+                  guest_count,
+                  total_paise: totalOf.get(session_id) ?? 0,
+                }
+              : null,
+          waiting: (session_id && waitingOf.get(session_id)) || null,
+          requests: (requestsOf.get(table_id) ?? []).map(({ id, kind }) => ({ id, kind })),
         })),
       };
     },
@@ -124,7 +169,7 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
           : 'A table name is used twice';
         throw fieldError('labels', message, 'ALREADY_EXISTS');
       }
-      await unique(
+      const added = await unique(
         ...LABEL_TAKEN,
         tx
           .insertInto('dining_tables')
@@ -137,8 +182,20 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
               label,
             })),
           )
+          .returning('id')
           .execute(),
       );
+      await tx
+        .insertInto('qr_codes')
+        .values(
+          added.map(({ id }) => ({
+            restaurant_id: auth.restaurantId,
+            branch_id: body.branch_id,
+            table_id: id,
+            token: newQrToken(),
+          })),
+        )
+        .execute();
       await audit({
         action: 'tables.added',
         entity_type: 'dining_table',
@@ -218,24 +275,14 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
     handler: async ({ tx, auth, params, body, emit }) => {
       const table = await lockTable(tx, auth, params.id);
       await requireFree(tx, params.id, table.label);
-      const session = await tx
-        .insertInto('table_sessions')
-        .values({
-          restaurant_id: auth.restaurantId,
-          branch_id: table.branch_id,
-          opened_via: 'staff',
-          opened_by_staff_id: auth.staffId,
-          guest_count: body.guest_count,
-          business_date: sql<string>`(
-            select app.business_date(now(), b.timezone, b.business_day_start)
-            from app.branches b where b.id = ${table.branch_id})`,
-        })
-        .returning(['id', 'opened_at', 'guest_count'])
-        .executeTakeFirstOrThrow();
-      await tx
-        .insertInto('table_session_tables')
-        .values({ restaurant_id: auth.restaurantId, session_id: session.id, table_id: params.id })
-        .execute();
+      const session = await openVisit(tx, {
+        restaurant_id: auth.restaurantId,
+        branch_id: table.branch_id,
+        table_id: params.id,
+        opened_via: 'staff',
+        opened_by_staff_id: auth.staffId,
+        guest_count: body.guest_count,
+      });
       // The reservation has arrived, or the cleaning is over.
       await tx.updateTable('dining_tables').set({ manual_status: 'none' }).where('id', '=', params.id).execute();
       emit(table.branch_id, 'session.opened', session.id);
@@ -252,11 +299,11 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
     handler: async ({ tx, auth, params, body, emit }) => {
       const session = await lockSession(tx, auth, params.id);
       await tx.updateTable('table_sessions').set(body).where('id', '=', params.id).execute();
-      emit(session.branch_id, 'session.changed', params.id);
+      emit(session.branch_id, 'session.changed', params.id, params.id);
     },
   });
 
-  // Phase 3 adds orders, and with them: refused while something is unpaid.
+  // Phase 6 adds bills, and with them: refused while something is unpaid.
   staffRoute(app, deps, {
     method: 'POST',
     url: '/sessions/:id/close',
@@ -264,20 +311,72 @@ export function floorRoutes(app: FastifyInstance, deps: Deps) {
     params: idParams,
     handler: async ({ tx, auth, params, emit }) => {
       const session = await lockSession(tx, auth, params.id);
-      await tx
-        .updateTable('table_sessions')
-        .set({ status: 'closed', closed_at: sql<Date>`now()`, closed_by_staff_id: auth.staffId })
-        .where('id', '=', params.id)
-        .execute();
-      await tx
-        .updateTable('table_session_tables')
-        .set({ released_at: sql<Date>`now()` })
-        .where('session_id', '=', params.id)
-        .where('released_at', 'is', null)
-        .execute();
-      emit(session.branch_id, 'session.closed', params.id);
+      const waiting = await tx
+        .selectFrom('orders')
+        .where('table_session_id', '=', params.id)
+        .where('status', '=', 'pending_approval')
+        .select('id')
+        .executeTakeFirst();
+      if (waiting) throw new AppError(409, 'ORDERS_WAITING', 'Accept or reject the waiting orders first.');
+      await endVisit(tx, params.id, 'closed', auth.staffId);
+      emit(session.branch_id, 'session.closed', params.id, params.id);
     },
   });
+}
+
+type NewVisit = {
+  restaurant_id: string;
+  branch_id: string;
+  table_id: string;
+  opened_via: 'qr' | 'staff';
+  opened_by_staff_id: string | null;
+  guest_count: number | null;
+};
+
+/** The table must be locked and free. A unique index refuses a second visit in any case. */
+export async function openVisit(tx: Tx, { table_id, ...visit }: NewVisit) {
+  const session = await tx
+    .insertInto('table_sessions')
+    .values({
+      ...visit,
+      business_date: sql<string>`(
+        select app.business_date(now(), b.timezone, b.business_day_start)
+        from app.branches b where b.id = ${visit.branch_id})`,
+    })
+    .returning(['id', 'opened_at', 'guest_count'])
+    .executeTakeFirstOrThrow();
+  await tx
+    .insertInto('table_session_tables')
+    .values({ restaurant_id: visit.restaurant_id, session_id: session.id, table_id })
+    .execute();
+  return session;
+}
+
+/** Frees the tables and ends what their guests still asked for. The visit must be locked. */
+export async function endVisit(tx: Tx, id: string, status: 'closed' | 'cancelled', staffId: string) {
+  await tx
+    .updateTable('service_requests')
+    .set({ resolved_at: sql<Date>`now()`, resolved_by_staff_id: staffId })
+    .where('resolved_at', 'is', null)
+    .where('table_id', 'in', (eb) =>
+      eb
+        .selectFrom('table_session_tables')
+        .where('session_id', '=', id)
+        .where('released_at', 'is', null)
+        .select('table_id'),
+    )
+    .execute();
+  await tx
+    .updateTable('table_session_tables')
+    .set({ released_at: sql<Date>`now()` })
+    .where('session_id', '=', id)
+    .where('released_at', 'is', null)
+    .execute();
+  await tx
+    .updateTable('table_sessions')
+    .set({ status, closed_at: sql<Date>`now()`, closed_by_staff_id: staffId })
+    .where('id', '=', id)
+    .execute();
 }
 
 async function lockArea(tx: Tx, auth: StaffAuth, id: string) {

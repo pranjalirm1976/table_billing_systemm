@@ -1,8 +1,8 @@
 import { type Dish, isAvailable } from '@pos/contracts';
-import { api, Button, useAction } from '@pos/ui';
+import { api, Button, FoodMark, useAction } from '@pos/ui';
 import { useState } from 'react';
 import { useBranchId, useMenu, useRefresh } from './data.ts';
-import { FoodMark, matches } from './dish-parts.tsx';
+import { matches } from './dish-parts.tsx';
 import { Loading, PageTitle } from './shell.tsx';
 
 /** Made for a cook with wet hands: find the dish, one tap, done. */

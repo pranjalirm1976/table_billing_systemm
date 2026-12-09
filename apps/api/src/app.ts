@@ -2,7 +2,7 @@ import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import etag from '@fastify/etag';
 import rateLimit from '@fastify/rate-limit';
-import Fastify, { type FastifyError } from 'fastify';
+import Fastify, { type FastifyError, type FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import { ZodError } from 'zod';
 import type { Deps } from './http/context.ts';
@@ -10,9 +10,11 @@ import { AppError } from './http/errors.ts';
 import { auditRoutes } from './modules/audit/index.ts';
 import { eventRoutes } from './modules/events/index.ts';
 import { floorRoutes } from './modules/floor/index.ts';
+import { guestRoutes } from './modules/guests/index.ts';
 import { identityRoutes } from './modules/identity/index.ts';
 import { kitchenRoutes } from './modules/kitchen/index.ts';
 import { menuRoutes } from './modules/menu/index.ts';
+import { orderRoutes } from './modules/orders/index.ts';
 import { platformRoutes } from './modules/platform/index.ts';
 import { taxRoutes } from './modules/tax/index.ts';
 import { tenancyRoutes } from './modules/tenancy/index.ts';
@@ -41,10 +43,15 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
 
   await app.register(cookie);
   await app.register(etag); // an unchanged menu is answered with 304 and no body
-  await app.register(cors, {
-    origin: config.WEB_ORIGINS,
-    credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+  // The guest app reaches only the guest endpoints. A fault in it can never act as staff.
+  const guestOrigins = [new URL(config.GUEST_URL).origin];
+  const originsFor = (url: string) => (url.startsWith('/v1/public/') ? guestOrigins : config.WEB_ORIGINS);
+  await app.register(cors, () => (request: FastifyRequest, done: (error: null, options: object) => void) => {
+    done(null, {
+      origin: originsFor(request.url),
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+    });
   });
   await app.register(rateLimit, {
     global: false,
@@ -55,7 +62,7 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
   // Cookies are sent automatically, so a foreign page must not be able to trigger changes.
   app.addHook('onRequest', async (request, reply) => {
     const { origin } = request.headers;
-    if (origin && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !config.WEB_ORIGINS.includes(origin)) {
+    if (origin && !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && !originsFor(request.url).includes(origin)) {
       throw new AppError(403, 'ORIGIN_NOT_ALLOWED', 'This site may not use the API.');
     }
     reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff');
@@ -87,6 +94,8 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
       kitchenRoutes(v1, deps);
       menuRoutes(v1, deps);
       floorRoutes(v1, deps);
+      orderRoutes(v1, deps);
+      guestRoutes(v1, deps);
       auditRoutes(v1, deps);
       eventRoutes(v1, deps);
       platformRoutes(v1, deps);
