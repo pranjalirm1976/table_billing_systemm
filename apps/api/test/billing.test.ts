@@ -2,6 +2,8 @@
 import type { Bill, BillPreview, Menu, SessionBills } from '@pos/contracts';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FakeGateway } from '../src/modules/billing/index.ts';
+import { checkGatewayPayments } from '../src/modules/billing/index.ts';
 import { type Client, category, dish, newRestaurant, ok, ownerSql, startApp } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startApp>>;
@@ -295,6 +297,21 @@ describe('paying', () => {
     expect(rows[0].after.difference_paise).toBe(-1000);
   });
 
+  it('takes the money once when two tills are paid for the same bill at once', async () => {
+    const r = await restaurant();
+    const other = (await r.enrol('Bar till', 'pos')).client;
+    await ok(other.post('/device/pin-login', { staff_id: r.cashierId, pin: '2580' }));
+    const { session_id } = await r.order('1', [['Dal Makhani', 1]]);
+    const bill: Bill = (await ok(r.bill(session_id))).bills[0];
+    const body = { method: 'upi', amount_paise: bill.due_paise, reference: '412345678901' };
+    const answers = await Promise.all([r.pay(bill.id, body), r.pay(bill.id, body, other)]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+    expect(answers.find((a) => a.status === 409)).toMatchObject({ code: 'BILL_OVERPAID' });
+    const after: Bill = (await ok(r.till.get(`/bills/${bill.id}`))).bill;
+    expect(after).toMatchObject({ paid_paise: bill.total_paise, due_paise: 0 });
+    expect(after.payments).toHaveLength(1);
+  });
+
   it('cannot void a paid bill, and a void reopens the table for more food', async () => {
     const r = await restaurant();
     await ok(r.till.post('/shifts', { opening_float_paise: 0 }));
@@ -560,6 +577,148 @@ describe('the guest’s copy', () => {
     const link = (await ok(r.till.post(`/bills/${other.id}/share`, {}))).url.split('/r/')[1];
     await ok(r.owner.post(`/bills/${other.id}/void`, { reason: 'Wrong table' }));
     expect(await guest.get(`/public/receipts/${link}`)).toMatchObject({ status: 404, code: 'RECEIPT_NOT_FOUND' });
+  });
+});
+
+describe('UPI through a payment gateway', () => {
+  /** The restaurant connects the test gateway; table 1 has a ₹504 bill. */
+  async function withGateway() {
+    const r = await restaurant();
+    const fake = server.deps.gateways.fake as FakeGateway;
+    const connected = await ok(
+      r.owner.post('/payment-accounts', {
+        provider: 'fake',
+        key_id: 'key_test_1',
+        key_secret: 'secret-of-the-key',
+        webhook_secret: 'secret-of-the-webhook',
+      }),
+    );
+    const { session_id } = await r.order('1', [
+      ['Dal Makhani', 1],
+      ['Butter Naan', 2],
+    ]);
+    const bill: Bill = (await ok(r.bill(session_id))).bills[0];
+    const qr = async (amount_paise = bill.due_paise) => {
+      const shown = await ok(r.till.post(`/bills/${bill.id}/payment-qr`, { amount_paise }));
+      const row = await db.query('select provider_order_id from app.payments where id = $1', [shown.payment_id]);
+      return { ...shown, qr: row.rows[0].provider_order_id as string };
+    };
+    const deliver = (hook: { body: Buffer; headers: Record<string, string>; path: string }) =>
+      server.app.inject({ method: 'POST', url: hook.path, headers: hook.headers, payload: hook.body });
+    const now = async () => (await ok(r.till.get(`/bills/${bill.id}`))).bill as Bill;
+    return { r, fake, bill, qr, deliver, now, account: connected.account };
+  }
+
+  it('records the money when the signed webhook comes, once, and frees the table', async () => {
+    const { r, fake, qr, deliver, now, account } = await withGateway();
+    expect(await ok(r.till.get('/payment-gateway'))).toEqual({ provider: 'fake' });
+    expect(account.webhook_url).toMatch(/\/v1\/webhooks\/payments\/\w{40,}$/);
+    // The keys are stored encrypted, never as given.
+    const stored = await db.query(
+      'select secret_ciphertext, webhook_secret_ciphertext from app.payment_accounts where id = $1',
+      [account.id],
+    );
+    expect(stored.rows[0].secret_ciphertext.toString('latin1')).not.toContain('secret-of-the-key');
+
+    const shown = await qr();
+    expect(shown).toMatchObject({ amount_paise: 50400 });
+    expect(shown.upi).toContain('am=504.00');
+    expect((await now()).payments[0]).toMatchObject({ status: 'pending', verification: 'none' });
+    expect((await now()).due_paise).toBe(50400); // "the guest tapped Pay" is not money
+
+    const hook = fake.pay(shown.qr);
+    expect((await deliver(hook)).statusCode).toBe(200);
+    const paid = await now();
+    expect(paid).toMatchObject({ due_paise: 0, paid_paise: 50400 });
+    expect(paid.payments[0]).toMatchObject({ status: 'succeeded', verification: 'gateway', is_excess: false });
+    expect(fake.qrs.get(shown.qr)?.closed).toBe(true);
+    const table = (await r.floor()).tables.find((t: { label: string }) => t.label === '1');
+    expect(table.session).toBeNull();
+
+    // The same event again, and another event about the same QR: nothing new.
+    expect((await deliver(hook)).statusCode).toBe(200);
+    expect((await deliver(fake.webhook(shown.qr))).statusCode).toBe(200);
+    expect((await now()).payments).toHaveLength(1);
+    const events = await db.query(
+      'select count(*)::int as n from app.payment_webhook_events where payment_account_id = $1',
+      [account.id],
+    );
+    expect(events.rows[0].n).toBe(2);
+  });
+
+  it('refuses a forged webhook, and stores nothing from it', async () => {
+    const { fake, qr, deliver, now } = await withGateway();
+    const shown = await qr();
+    const hook = fake.pay(shown.qr);
+    const forged = await deliver({ ...hook, headers: { ...hook.headers, 'x-fake-signature': 'f'.repeat(64) } });
+    expect(forged.statusCode).toBe(401);
+    const tampered = await deliver({ ...hook, body: Buffer.from(hook.body.toString().replace('qr_code', 'qr_codf')) });
+    expect(tampered.statusCode).toBe(401);
+    expect(
+      (await server.app.inject({ method: 'POST', url: '/v1/webhooks/payments/nobody', payload: hook.body })).statusCode,
+    ).toBe(404);
+    expect((await now()).payments[0]?.status).toBe('pending');
+  });
+
+  it('finds the money when the webhook never comes, and closes a QR nobody paid', async () => {
+    const { r, fake, bill, qr, now } = await withGateway();
+    const shown = await qr();
+    fake.pay(shown.qr); // the gateway has the money, but its webhook is lost
+    await checkGatewayPayments(server.deps, '0 seconds');
+    expect((await now()).due_paise).toBe(0);
+
+    const second = await r.order('2', [['Paneer Tikka', 1]]);
+    const other: Bill = (await ok(r.bill(second.session_id))).bills[0];
+    const unpaid = await ok(r.till.post(`/bills/${other.id}/payment-qr`, { amount_paise: other.due_paise }));
+    // "Check now" before the time is up: still waiting.
+    await ok(r.till.post(`/payments/${unpaid.payment_id}/check`));
+    await db.query(`update app.payments set created_at = now() - interval '11 minutes' where id = $1`, [
+      unpaid.payment_id,
+    ]);
+    await checkGatewayPayments(server.deps, '0 seconds');
+    const after = (await ok(r.till.get(`/bills/${other.id}`))).bill as Bill;
+    expect(after.payments[0]).toMatchObject({ status: 'cancelled' });
+    expect(after.due_paise).toBe(other.total_paise);
+    const row = await db.query('select provider_order_id from app.payments where id = $1', [unpaid.payment_id]);
+    expect(fake.qrs.get(row.rows[0].provider_order_id)?.closed).toBe(true);
+    expect(bill.id).not.toBe(other.id);
+  });
+
+  it('keeps late, double and wrong-amount money apart, to be handed back', async () => {
+    const { r, fake, bill, qr, deliver, now } = await withGateway();
+    // Wrong amount: recorded, not counted, and the bill still asks for its money.
+    const wrong = await qr();
+    await deliver(fake.pay(wrong.qr, 50000));
+    let seen = await now();
+    expect(seen.due_paise).toBe(50400);
+    expect(seen.payments.find((p) => p.amount_paise === 50000)).toMatchObject({
+      status: 'succeeded',
+      verification: 'gateway',
+      is_excess: true,
+    });
+    expect(seen.payments.find((p) => p.id === wrong.payment_id)).toMatchObject({ status: 'failed' });
+
+    // Late: the guest pays a QR after the cashier took cash for the whole bill.
+    const late = await qr();
+    await ok(r.till.post('/shifts', { opening_float_paise: 0 }));
+    await ok(r.pay(bill.id, { method: 'cash', amount_paise: 50400, cash_tendered_paise: 50400 }));
+    await deliver(fake.pay(late.qr));
+    seen = await now();
+    expect(seen).toMatchObject({ due_paise: 0, paid_paise: 50400 });
+    expect(seen.payments.find((p) => p.id === late.payment_id)).toMatchObject({ status: 'succeeded', is_excess: true });
+
+    // Paid twice on the same QR: the second one is extra too.
+    const reopened = fake.qrs.get(late.qr);
+    if (reopened) reopened.closed = false; // a gateway that let it through
+    await deliver(fake.pay(late.qr));
+    seen = await now();
+    expect(seen.payments.filter((p) => p.is_excess)).toHaveLength(3);
+    expect(seen.paid_paise).toBe(50400); // never more than the bill
+    const { rows } = await db.query(
+      `select count(*)::int as n from app.audit_logs where entity_id = $1 and action = 'payment.excess'`,
+      [bill.id],
+    );
+    expect(rows[0].n).toBe(3);
   });
 });
 

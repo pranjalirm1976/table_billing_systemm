@@ -924,6 +924,30 @@ export const creditNoteBody = z.object({
   refund_payment_id: z.uuid().nullable().default(null),
   print: z.boolean().default(true),
 });
+// ── Payment gateway ─────────────────────────────────────────────────────────
+export const PAYMENT_PROVIDERS = ['razorpay', 'fake'] as const;
+export const paymentAccountBody = z.object({
+  provider: z.enum(PAYMENT_PROVIDERS),
+  key_id: z.string().trim().min(1, 'Enter the key id').max(80),
+  key_secret: z.string().trim().min(8, 'Enter the key secret').max(200),
+  webhook_secret: z.string().trim().min(8, 'Enter the webhook secret').max(200),
+});
+export type PaymentAccount = {
+  id: string;
+  provider: (typeof PAYMENT_PROVIDERS)[number];
+  key_id: string;
+  is_active: boolean;
+  /** Paste this into the gateway's dashboard. */
+  webhook_url: string;
+  created_at: string;
+};
+export const paymentQrBody = z.object({ amount_paise: paise.min(1, 'Enter the amount') });
+export type GatewayQr = { payment_id: string; upi: string; amount_paise: number; expires_at: string };
+/** Tests and demonstrations: a guest pays the fake gateway's QR. Not in production. */
+export const fakePayBody = z.object({ amount_paise: paise.min(1).optional(), deliver: z.boolean().default(true) });
+/** A QR of the fake gateway, or "latest": the newest one still open. */
+export const fakeQrParams = z.object({ qr: z.string().regex(/^(latest|qr_fake_\w{6,40})$/) });
+
 /** The guest's phone, for a WhatsApp message. Ten digits, with or without +91. */
 export const shareBillBody = z.object({
   phone: z

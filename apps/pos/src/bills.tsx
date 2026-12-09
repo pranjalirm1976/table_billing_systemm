@@ -6,7 +6,7 @@ import type { CreditNoteTotals } from '@pos/domain';
 import { api, Button, Dialog, Field, Form, formatClock, formatRupees, RequestError, useAction } from '@pos/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ApproverFields, BillDetails, DOC_NAMES, METHOD_NAMES, ShareDialog } from './billing.tsx';
+import { ApproverFields, BillDetails, DOC_NAMES, METHOD_NAMES, PaymentState, ShareDialog } from './billing.tsx';
 import { useBranchId, useRefresh } from './data.ts';
 import { useCan } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
@@ -135,28 +135,31 @@ function BillPanel({ bill }: { bill: Bill }) {
       <BillDetails bill={bill} />
       {bill.payments.length > 0 && (
         <ul className="grid gap-1 text-sm" aria-label="Payments">
-          {bill.payments.map((p) => (
-            <li key={p.id} className="grid gap-0.5">
-              <span className="flex justify-between gap-3">
-                <span>
-                  {METHOD_NAMES[p.method]}
-                  {p.reference && <span className="text-quiet"> {p.reference}</span>}
-                  {p.recorded_by && <span className="text-quiet">, {p.recorded_by}</span>}
-                </span>
-                <span className="tabular-nums">{formatRupees(p.amount_paise)}</span>
-              </span>
-              {bill.refunds
-                .filter((r) => r.payment_id === p.id)
-                .map((r) => (
-                  <span key={r.id} className="flex justify-between gap-3 pl-4 text-quiet">
-                    <span>
-                      Handed back{r.by && ` by ${r.by}`}, {formatClock(r.created_at)}
-                    </span>
-                    <span className="tabular-nums">−{formatRupees(r.amount_paise)}</span>
+          {bill.payments
+            .filter((p) => p.status === 'succeeded' || p.status === 'pending')
+            .map((p) => (
+              <li key={p.id} className="grid gap-0.5">
+                <span className="flex justify-between gap-3">
+                  <span>
+                    {METHOD_NAMES[p.method]}
+                    {p.reference && <span className="text-quiet"> {p.reference}</span>}
+                    {p.recorded_by && <span className="text-quiet">, {p.recorded_by}</span>}
+                    <PaymentState payment={p} />
                   </span>
-                ))}
-            </li>
-          ))}
+                  <span className="tabular-nums">{formatRupees(p.amount_paise)}</span>
+                </span>
+                {bill.refunds
+                  .filter((r) => r.payment_id === p.id)
+                  .map((r) => (
+                    <span key={r.id} className="flex justify-between gap-3 pl-4 text-quiet">
+                      <span>
+                        Handed back{r.by && ` by ${r.by}`}, {formatClock(r.created_at)}
+                      </span>
+                      <span className="tabular-nums">−{formatRupees(r.amount_paise)}</span>
+                    </span>
+                  ))}
+              </li>
+            ))}
         </ul>
       )}
       {bill.credit_notes.length > 0 && (

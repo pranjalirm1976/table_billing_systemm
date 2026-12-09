@@ -169,3 +169,12 @@ export function useShift(enabled = true) {
     queryFn: async () => (await api.get<{ shift: CashShift | null }>('/shifts/current')).shift,
   });
 }
+
+/** The payment gateway the till uses for UPI, or null for the restaurant's own UPI ID. */
+export function useGateway() {
+  return useQuery({
+    queryKey: ['payment-gateway'],
+    queryFn: () => api.get<{ provider: string | null }>('/payment-gateway'),
+    staleTime: 5 * 60_000,
+  });
+}

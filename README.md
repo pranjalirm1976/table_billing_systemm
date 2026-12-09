@@ -1,6 +1,6 @@
 # Restaurant POS and QR ordering
 
-Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Phase 1 (accounts, staff, devices, Super Admin), Phase 2 (tables, menu, taxes) and Phase 3 (guests order by QR code) are built.
+Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Built so far: Phase 1 (accounts, staff, devices, Super Admin), Phase 2 (tables, menu, taxes), Phase 3 (guests order by QR code), Phase 4 (waiters, moving and joining tables), Phase 5 (kitchen screen and printing) and Phase 6 (bills, GST, payments, cash drawer), apart from what [07 §7.3](docs/architecture/07-delivery-plan.md) lists as open.
 
 ## Run it on your computer
 
@@ -48,6 +48,20 @@ node apps/print-agent/src/main.ts run
 
 It prints ESC/POS over port 9100, the raw port of almost every network thermal printer. A packaged Windows service does not exist yet.
 
+### Bills and payments
+
+A table's screen bills it and takes cash, card or UPI. Cash needs the drawer opened first, on the Cash page. The Bills page finds a bill to print again, send to the guest, or give dishes back.
+
+UPI by the restaurant's own QR needs only its UPI ID, under Settings, General. UPI through a payment gateway is under Settings, Payments. Outside production a test gateway is offered; to pay its newest open QR as a guest would:
+
+```powershell
+Invoke-RestMethod -Method Post http://localhost:4000/v1/dev/fake-gateway/latest/pay -ContentType application/json -Body '{}'
+```
+
+Gateway keys are stored encrypted with `PAYMENT_SECRETS_KEY` from `.env` (32 random bytes in base64). Without it, no gateway can be connected. Losing it means connecting the gateway again.
+
+The calculation of a bill, with 200 bills worked out as a spreadsheet, is explained for the accountant in [docs/billing](docs/billing/README.md).
+
 ### Create a Super Admin
 
 `npx supabase status` shows the local `SECRET_KEY`. In PowerShell:
@@ -66,9 +80,9 @@ Two-step login is set up at the first visit.
 |---|---|
 | `npm run lint` · `npm run typecheck` · `npm run build` | Static checks |
 | `npm test` | API, tenant isolation, login service. Uses its own database |
-| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, guests who order by phone, and waiters at work, including the built till taking an order without a connection, and a kitchen that cooks from its screen while a print agent prints to a pretend printer that is unplugged on the way, in real browsers. Leaves test restaurants in the local database |
+| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, guests who order by phone, and waiters at work, including the built till taking an order without a connection, and a kitchen that cooks from its screen while a print agent prints to a pretend printer that is unplugged on the way, and a cashier's day of bills, payments, a dish given back and a drawer that balances, plus a gateway QR paid by the test gateway, in real browsers. Leaves test restaurants in the local database |
 | `npm run test:load` | 200 guests order at 40 tables, on bad connections. Uses the test database |
-| `npm run test:random -- 1000 6` | The randomised test: waiters, tills and phones order, move, join, close and lose their connection at random, and every screen must then show what the database holds. 1,000 seeds, 6 at a time. `SEED=n` starts elsewhere; `-- 10,42` repeats exactly those seeds; `DEBUG=1` prints the screens of a failure (slower, so it can cause failures of its own). Uses the test database: run nothing else on it meanwhile |
+| `npm run test:random -- 1000 6` | The randomised test: waiters, tills and phones order, move, join, bill, pay, give dishes back and lose their connection at random, and guests pay the test gateway late, twice or wrongly. Every screen must then show what the database holds, every paisa the gateway took must be recorded once, and no bill may be paid or credited beyond its total. `CODES=1` also counts the refusals by code. 1,000 seeds, 6 at a time. `SEED=n` starts elsewhere; `-- 10,42` repeats exactly those seeds; `DEBUG=1` prints the screens of a failure (slower, so it can cause failures of its own). Uses the test database: run nothing else on it meanwhile |
 
 ## Where things are
 

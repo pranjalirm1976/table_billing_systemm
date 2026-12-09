@@ -1,6 +1,6 @@
 // The bill on the table screen: issue it, take the money, and the table frees itself.
 // Budget: occupied table to paid in cash in 4 taps (table, Bill, Cash, exact amount).
-import type { Bill, BillPreview, BillShare, PaymentMethod } from '@pos/contracts';
+import type { Bill, BillPreview, BillShare, GatewayQr, Payment, PaymentMethod } from '@pos/contracts';
 import { parseRupees, splitEqually } from '@pos/domain';
 import {
   api,
@@ -16,8 +16,8 @@ import {
   RequestError,
   useAction,
 } from '@pos/ui';
-import { useEffect, useState } from 'react';
-import { useApprovers, useBillPreview, useRefresh, useSessionBills, useShift } from './data.ts';
+import { useEffect, useRef, useState } from 'react';
+import { useApprovers, useBillPreview, useGateway, useRefresh, useSessionBills, useShift } from './data.ts';
 import { useCan, useMe } from './session.ts';
 import { QrImage } from './settings-qr.tsx';
 
@@ -175,12 +175,13 @@ function BillCard({ bill, onChange }: { bill: Bill; onChange: (paise: number) =>
       {open && <BillDetails bill={bill} />}
       {bill.payments.length > 0 && (
         <ul className="grid gap-1 text-sm">
-          {bill.payments.map((p) => (
+          {bill.payments.filter(shown).map((p) => (
             <li key={p.id} className="flex justify-between gap-3">
               <span>
                 {METHOD_NAMES[p.method]}
                 {p.reference && <span className="text-quiet"> {p.reference}</span>}
                 {p.tip_paise > 0 && <span className="text-quiet">, tip {formatRupees(p.tip_paise)}</span>}
+                <PaymentState payment={p} />
               </span>
               <span className="tabular-nums">{formatRupees(p.amount_paise)}</span>
             </li>
@@ -259,6 +260,8 @@ function PaymentPad({ bill, onChange }: { bill: Bill; onChange: (paise: number) 
   const refresh = useBillRefresh();
   const { run, busy, error } = useAction();
   const shift = useShift(Boolean(me.device));
+  const gateway = useGateway();
+  const [ownQr, setOwnQr] = useState(false);
   const due = bill.due_paise;
   const share = Math.min(amount, due);
 
@@ -314,9 +317,12 @@ function PaymentPad({ bill, onChange }: { bill: Bill; onChange: (paise: number) 
             </div>
           </div>
         ))}
-      {method === 'upi' && (
-        <UpiPay bill={bill} amount={share} busy={busy} onPaid={(reference) => pay({ method: 'upi', reference })} />
-      )}
+      {method === 'upi' &&
+        (gateway.data?.provider && !ownQr ? (
+          <GatewayUpi bill={bill} amount={share} onOwn={() => setOwnQr(true)} />
+        ) : (
+          <UpiPay bill={bill} amount={share} busy={busy} onPaid={(reference) => pay({ method: 'upi', reference })} />
+        ))}
       {method === 'card' && (
         <Form
           submit={`Card paid ${formatRupees(share)}`}
@@ -366,6 +372,87 @@ function PaymentPad({ bill, onChange }: { bill: Bill; onChange: (paise: number) 
           )}
         </div>
       </details>
+    </div>
+  );
+}
+
+/** Payments worth a line: money in, money waiting, money to hand back. */
+const shown = (p: Payment) => p.status === 'succeeded' || p.status === 'pending';
+
+export function PaymentState({ payment }: { payment: Payment }) {
+  if (payment.status === 'pending') return <span className="text-wait">, waiting for the gateway</span>;
+  if (payment.is_excess) {
+    return (
+      <span className="text-late">
+        , extra: hand it back{payment.verification === 'gateway' && ' from the gateway'}
+      </span>
+    );
+  }
+  if (payment.verification === 'gateway') return <span className="text-quiet">, confirmed by the gateway</span>;
+  return null;
+}
+
+/**
+ * The gateway's QR for this amount. It appears as soon as UPI is chosen, and the bill turns
+ * paid by itself when the gateway confirms; nobody has to look at a phone.
+ */
+function GatewayUpi({ bill, amount, onOwn }: { bill: Bill; amount: number; onOwn: () => void }) {
+  const [qr, setQr] = useState<GatewayQr | null>(null);
+  const [error, setError] = useState('');
+  const asked = useRef(false);
+  const refresh = useBillRefresh();
+  const check = useAction();
+  const make = () =>
+    api
+      .post<GatewayQr>(`/bills/${bill.id}/payment-qr`, { amount_paise: amount })
+      .then((answer) => {
+        setQr(answer);
+        setError('');
+      })
+      .catch((caught) => setError(caught instanceof RequestError ? caught.message : 'The QR could not be made.'));
+  useEffect(() => {
+    if (asked.current) return; // once, also when React renders twice while developing
+    asked.current = true;
+    void make();
+  });
+  return (
+    <div className="grid gap-3">
+      {qr ? (
+        <div className="grid justify-items-center gap-1">
+          <QrImage url={qr.upi} className="size-48" />
+          <p className="text-sm text-quiet" role="status">
+            Waiting for {formatRupees(qr.amount_paise)}. The bill turns paid by itself.
+          </p>
+        </div>
+      ) : (
+        !error && <p className="text-quiet">Making the QR</p>
+      )}
+      {error && <Notice tone="late">{error}</Notice>}
+      <div className="flex flex-wrap gap-x-4">
+        {qr && (
+          <Button
+            look="link"
+            disabled={check.busy}
+            onClick={() =>
+              check.run(async () => {
+                await api.post(`/payments/${qr.payment_id}/check`);
+                await refresh();
+              })
+            }
+          >
+            Check now
+          </Button>
+        )}
+        {error && (
+          <Button look="link" onClick={() => void make()}>
+            Try again
+          </Button>
+        )}
+        <Button look="link" className="!text-quiet" onClick={onOwn}>
+          Use our own UPI QR instead
+        </Button>
+      </div>
+      {check.error}
     </div>
   );
 }

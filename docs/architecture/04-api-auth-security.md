@@ -134,19 +134,24 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 |---|---|---|
 | POST | `/sessions/{id}/bill-preview` | `bills.create`; exact totals, nothing saved |
 | POST | `/sessions/{id}/bills` | `bills.create`; issues one or several (split by item) |
-| GET | `/bills?date=&number=` · `/bills/{id}` | `bills.create` |
+| GET | `/bills?branch_id=&date=` or `&number=` · `/bills/{id}` | `bills.create`; a number of digits only finds `…/000042` in any series; at most 300, newest first |
 | POST | `/bills/{id}/void` | `bills.void`; optional `reissue` |
 | POST | `/bills/{id}/print` | `bills.create` |
 | GET | `/bills/{id}/pdf` | `bills.create` |
 | POST | `/bills/{id}/share` | `bills.create`; returns the receipt link and WhatsApp text |
 | POST | `/bills/{id}/payments` | `payments.record` |
-| POST | `/bills/{id}/payment-qr` | `payments.record`; gateway QR for the exact amount |
+| POST | `/bills/{id}/payment-qr` | `payments.record`; gateway QR for the amount, closing earlier open QRs of the bill |
 | POST | `/payments/{id}/check` | `payments.record`; asks the gateway now |
-| POST | `/bills/{id}/credit-notes` | `payments.refund` |
-| POST | `/payments/{id}/refunds` | `payments.refund` |
+| POST | `/bills/{id}/credit-preview` | `payments.record`; what giving these dishes back credits, nothing saved |
+| POST | `/bills/{id}/credit-notes` | `payments.record` with a `payments.refund` PIN, unless the cashier holds it; dishes back, optionally the money from one payment |
+| POST | `/payments/{id}/refunds` | Same; money a credit note left owed, or a payment that came twice |
+| GET · POST · DELETE | `/payment-accounts` · `/payment-accounts/{id}` | `settings.manage`; connect a gateway; secrets stored encrypted, never returned |
+| GET | `/payment-gateway` | Any staff; which gateway the till may offer, if any |
 | POST | `/shifts` · `/shifts/{id}/movements` · `/shifts/{id}/close` | `shifts.operate` |
-| GET | `/r/{public_token}` | Public receipt page, unguessable link |
+| GET | `/shifts/current` · `/branches/{id}/shifts` | `shifts.operate`; past shifts need `reports.view` |
+| GET | `/public/receipts/{token}` · `…/pdf` | Public; the guest page `/r/{token}` reads it. Unguessable token; gone once the bill is voided |
 | POST | `/webhooks/payments/{path_token}` | Gateway, signature required |
+| POST | `/dev/fake-gateway/{qr}/pay` | Outside production only: the test gateway's guest pays |
 
 ### Guest (QR)
 
@@ -267,9 +272,9 @@ POST /v1/bills/0193f0d1-.../payments
 201 { "payment": { "status": "succeeded", "verification": "staff" }, "bill": { "due_paise": 36900 } }
 
 POST /v1/bills/0193f0d1-.../payment-qr
-{ "id": "0193f0d6-...", "amount_paise": 36900 }
+{ "amount_paise": 36900 }
 
-201 { "payment": { "status": "pending" }, "qr_image_url": "https://...", "expires_at": "..." }
+201 { "payment_id": "0193f0d6-...", "upi": "upi://pay?...&am=369.00...", "amount_paise": 36900, "expires_at": "..." }
 ```
 The second payment becomes `succeeded` only when the gateway confirms it.
 
@@ -397,10 +402,14 @@ sequenceDiagram
 
 | Problem | Handling |
 |---|---|
-| Webhook never arrives | Worker asks the gateway after 30 seconds and then at growing intervals until the QR expires; the cashier has a "Check now" button |
-| Guest pays after cash was taken | Stored with `is_excess`, shown as "refund needed" |
-| Crash between saving and the gateway call | The payment stays `initiated`; the worker looks it up by our reference, or expires it |
-| Amount differs | Not matched; flagged for a person |
+| Webhook never arrives | A job asks the gateway every 30 seconds about QRs older than 30 seconds until they expire; the cashier has "Check now" |
+| The same webhook twice, or two checks at once | Events are stored once by their ID; each check holds a lock on its payment; each gateway payment is recorded once by its ID |
+| Forged or altered webhook | 401 before anything is stored. Even a genuine webhook only starts a check: the money recorded is what the gateway says was paid |
+| Guest pays after cash was taken, or twice | Stored with `is_excess`, shown as money to hand back; the bill stays paid |
+| Amount differs | The QR's payment is marked failed and the money stored with `is_excess`; the bill still asks for what is due |
+| QR expires unpaid | After 10 minutes it is closed at the gateway and the payment cancelled |
+
+**As built (Phase 6).** Webhooks and checks run in the API process, not the worker: the test gateway keeps its state in memory. Its QR is created inside the request's transaction, so a crash after the gateway call leaves no record of that QR; it expires unpaid after 10 minutes. Gateway refunds are not built: money that came through the gateway is handed back by the gateway's own dashboard. Only a test gateway exists; the Razorpay adapter waits for the test account.
 
 A gateway detail to verify while building: Razorpay's own pages disagree on how long a single-use QR may live (2 hours on one, 45 days on another). Use 10 minutes and close it explicitly.
 

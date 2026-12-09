@@ -130,7 +130,7 @@ for update of s;
 commit;
 ```
 
-Locks are always taken in the same order: **table → session → order item → bill → counters → event**. Merging locks both tables, lowest ID first. A fixed order is what prevents deadlocks. If one happens anyway, the API retries the whole transaction, up to 3 times.
+Locks are always taken in the same order: **table → session → order item → bill → payment → counters → event**. Merging locks both tables, lowest ID first. A fixed order is what prevents deadlocks. If one happens anyway, the API retries the whole transaction, up to 3 times.
 
 ## 5.5 Your questions answered
 
@@ -190,6 +190,11 @@ Order labels name every table the party sits at ("1 + 2"). After the visit ends 
 | Kitchen printer out of paper or unplugged | The agent tries once more, then reports the job failed. Kitchen screen and till show a red banner naming the printer and the reason, with "Print again". The ticket stays on the kitchen screen meanwhile |
 | Print agent restarts in the middle of a job | The job has no answer; after 60 seconds it goes out again, marked DUPLICATE |
 | Print agent not running | Slips wait in the queue. Once something waits and no agent has asked for work for 90 seconds, the same banner says so |
+| A dish was bad, after the bill was paid | "Give dishes back" on the Bills page, with a manager's PIN: a credit note under its own number, the money handed back from the drawer or by UPI at once, or shown as owed to the guest |
+| Guest pays the gateway QR after paying cash, or twice, or the wrong amount | The money is kept as an extra payment, the bill shows it to hand back, and the audit log names it. A wrong amount does not pay the bill |
+| The gateway's webhook never arrives | The till's "Check now", or the check every 30 seconds, asks the gateway; the bill turns paid by itself |
+| Two tills take payment for one bill at once | The bill row is locked; the second is refused once nothing is due (`BILL_OVERPAID`), and the cashier sees the bill paid |
+| The drawer does not match at close | The cashier counts without seeing the expected amount; the close shows "₹X short" or "₹X more than expected" and keeps both figures |
 
 ## 5.7 What updates, for whom
 
@@ -205,7 +210,10 @@ Order labels name every table the party sits at ("1 + 2"). After the visit ends 
 | `session.moved`, `session.merged`, `session.changed` | Floor, table | Floor, table | – | Table name; a merged phone reconnects |
 | `guest.moved` | – | – | – | The phone ordered into a new visit: it reconnects |
 | `bill.issued` | Table: billing | Table: billing | – | Final bill |
-| `payment.succeeded` | Due amount | – | – | "Paid" |
+| `bill.voided` | Table: ordering again | Table | – | Ordering again |
+| `payment.recorded` | Due amount, drawer | – | – | – |
+| `bill.credited` | Bill, drawer | – | – | – |
+| `shift.changed` | Drawer | – | – | – |
 | `session.closed` | Table free | Table free | – | Receipt, feedback |
 | `menu.availability_changed` | Greyed out | Greyed out | – | Greyed out |
 

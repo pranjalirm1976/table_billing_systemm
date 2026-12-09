@@ -32,19 +32,25 @@ import type { Tx } from '../../db/index.ts';
 import { withResolvedTenant } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
 import { AppError, found } from '../../http/errors.ts';
-import { publicRoute, type StaffContext, staffRoute } from '../../http/routes.ts';
+import { publicRoute, staffRoute } from '../../http/routes.ts';
 import { requireBranch, type StaffAuth } from '../../http/session.ts';
 import { endVisit, lockVisits, requireLive } from '../floor/index.ts';
 import { queueJob } from '../kitchen/index.ts';
 import { financialYear, openLines, type Seller, sellerOf, view } from './calc.ts';
+import { gatewayRoutes } from './gateway-routes.ts';
 import { checkDiscount, issue, plan, reopenIfUnbilled, takeNumber } from './issue.ts';
 import { loadShifts, noShift, openShiftOf, outstanding } from './payments.ts';
 import { receiptPdf } from './pdf.ts';
 import { billLines, creditNoteLines, loadBills, type StoredCreditTax } from './read.ts';
+import { closeIfSettled, lockBill } from './settle.ts';
 
+export { type FakeGateway, fakeGateway, type Gateways } from './gateway.ts';
+export { checkGatewayPayments, receiveWebhook } from './gateway-routes.ts';
 export { outstanding } from './payments.ts';
 
 export function billingRoutes(app: FastifyInstance, deps: Deps) {
+  gatewayRoutes(app, deps);
+
   staffRoute(app, deps, {
     method: 'POST',
     url: '/sessions/:id/bill-preview',
@@ -761,26 +767,6 @@ async function billFor(tx: Tx, auth: StaffAuth, id: string) {
   return found((await loadBills(tx, { ids: [id] }))[0], 'This bill');
 }
 
-/** Locks the bill's visit and then the bill, in the order every transaction uses. */
-async function lockBill(tx: Tx, auth: StaffAuth, id: string) {
-  const row = found(
-    await tx
-      .selectFrom('bills')
-      .where('id', '=', id)
-      .where('status', '<>', 'draft')
-      .select(['branch_id', 'table_session_id'])
-      .executeTakeFirst(),
-    'This bill',
-  );
-  requireBranch(auth, row.branch_id);
-  const visit = row.table_session_id
-    ? ((await lockVisits(tx, auth, [row.table_session_id])).visits.get(row.table_session_id) ?? null)
-    : null;
-  await tx.selectFrom('bills').where('id', '=', id).select('id').forUpdate().execute();
-  const bill = found((await loadBills(tx, { ids: [id] }))[0], 'This bill');
-  return { bill, visit, branchId: row.branch_id };
-}
-
 async function lockShift(tx: Tx, auth: StaffAuth, id: string) {
   const shift = found(
     await tx
@@ -798,20 +784,6 @@ async function lockShift(tx: Tx, auth: StaffAuth, id: string) {
   }
   if (shift.closed_at) throw new AppError(409, 'SHIFT_CLOSED', 'This shift is closed already.');
   return shift;
-}
-
-/** Everything billed and paid: the party has gone, the table is free. The visit must be locked. */
-async function closeIfSettled(
-  { tx, auth, emit }: Pick<StaffContext, 'tx' | 'auth' | 'emit'>,
-  visit: { id: string; branch_id: string; status: string },
-) {
-  if (visit.status !== 'open' && visit.status !== 'billing') return false;
-  const left = await outstanding(tx, visit.id);
-  if (left.unbilledItems > 0 || left.duePaise > 0 || left.waiting > 0) return false;
-  const calls = await endVisit(tx, visit.id, 'closed', auth.staffId);
-  emit(visit.branch_id, 'session.closed', visit.id, visit.id);
-  for (const call of calls) emit(visit.branch_id, 'service.resolved', call.id, call.visitId);
-  return true;
 }
 
 /** Sends a bill to every bill printer of its branch. False when there is none. */

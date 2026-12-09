@@ -206,3 +206,50 @@ test('a cashier bills, takes cash, UPI and a discount, and the drawer matches', 
 
   expect(errors).toEqual([]);
 });
+
+test('with a gateway, the bill turns paid by itself when the guest pays the QR', async ({ browser }) => {
+  const { owner, call, branchId } = await restaurant(browser);
+  const errors: string[] = [];
+  owner.on('pageerror', (error) => errors.push(error.message));
+
+  // ── The owner connects the gateway ──
+  await owner.getByRole('link', { name: 'Settings', exact: true }).click();
+  await owner.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Payments' }).click();
+  await owner.getByRole('button', { name: 'Connect a gateway' }).click();
+  await owner.getByLabel('Gateway').selectOption('fake');
+  await owner.getByLabel('Key id').fill('key_test_spice');
+  await owner.getByLabel('Key secret').fill('a-secret-for-the-test');
+  await owner.getByLabel('Webhook secret').fill('a-webhook-secret-for-the-test');
+  await owner.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(owner.getByLabel(/Webhook address/)).toHaveValue(/\/v1\/webhooks\/payments\/\w+$/);
+  await picture(owner, '99-settings-gateway');
+
+  const till = await connectPhone(browser, owner, 'Counter', 'pos', POS, { width: 1280, height: 800 });
+  till.on('pageerror', (error) => errors.push(error.message));
+  await enterPin(till, 'Asha', '2580');
+  const menu = await call.get(`/menu?branch_id=${branchId}`);
+  const table = (await call.get(`/branches/${branchId}/floor`)).tables.find((t: { label: string }) => t.label === '2');
+  await api(till).post('/orders', {
+    client_request_id: randomUUID(),
+    table_id: table.id,
+    session_id: null,
+    guest_count: null,
+    items: [{ variant_id: menu.dishes[0].variants[0].id, quantity: 1, option_ids: [], instructions: null }],
+    taken_seconds_ago: 0,
+    taken_by: null,
+  });
+
+  // ── Bill, UPI: the gateway's QR appears; the guest pays; nobody taps "received" ──
+  await till.getByRole('button', { name: /^Table 2, Seated/ }).click();
+  await till.getByRole('button', { name: /^Bill ₹/ }).click();
+  await till.getByRole('button', { name: 'UPI', exact: true }).click();
+  await expect(till.getByRole('status').filter({ hasText: 'The bill turns paid by itself' })).toBeVisible();
+  await expect(till.getByRole('button', { name: /received by UPI/ })).toHaveCount(0);
+  await picture(till, '9a-gateway-qr');
+  await api(till).post('/dev/fake-gateway/latest/pay', {});
+  // The live update frees the table on the till's screen; nobody tapped anything.
+  await expect(till.getByText('Free, 4 seats')).toBeVisible({ timeout: 5000 });
+  const bills = await call.get(`/bills?branch_id=${branchId}`);
+  expect(bills.bills[0].payments[0]).toMatchObject({ verification: 'gateway', status: 'succeeded' });
+  expect(errors).toEqual([]);
+});

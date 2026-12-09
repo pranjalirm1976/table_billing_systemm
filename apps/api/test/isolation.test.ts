@@ -129,6 +129,9 @@ beforeAll(async () => {
      values ($1, 'razorpay', 'rzp_test_b', decode('00', 'hex'), decode('00', 'hex'), $2)`,
     [id, crypto.randomUUID()],
   );
+  inB['payment-accounts'] = (
+    await db.query('select id from app.payment_accounts where restaurant_id = $1', [id])
+  ).rows[0].id;
   await db.query(
     `insert into app.payment_webhook_events (restaurant_id, payment_account_id, provider_event_id, event_type, payload)
      select $1, id, 'evt_b', 'payment.captured', '{}' from app.payment_accounts where restaurant_id = $1`,
@@ -291,6 +294,7 @@ describe('restaurant A against the data of B', () => {
       'POST /v1/payments/:id/refunds': { amount_paise: 100, reason: 'Taken over' },
       'POST /v1/bills/:id/credit-preview': { items: [{ bill_item_id: crypto.randomUUID(), quantity: 1 }] },
       'POST /v1/bills/:id/share': {},
+      'POST /v1/bills/:id/payment-qr': { amount_paise: 100 },
       'POST /v1/shifts/:id/movements': { amount_paise: -100, reason: 'Taken over' },
       'POST /v1/shifts/:id/close': { counted_cash_paise: 0 },
     };

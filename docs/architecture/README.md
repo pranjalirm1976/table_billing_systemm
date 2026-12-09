@@ -1,6 +1,6 @@
 # Restaurant POS and QR Ordering: Architecture
 
-Status, 9 December 2026: design accepted. Phases 1 to 3 are built and tested locally, not yet deployed. See [07 §7.3](07-delivery-plan.md).
+Status, 9 December 2026: design accepted. Phases 1 to 6 are built and tested locally, not yet deployed; Phase 6 waits for the accountant and the gateway account. See [07 §7.3](07-delivery-plan.md).
 
 ## Where each deliverable is
 
