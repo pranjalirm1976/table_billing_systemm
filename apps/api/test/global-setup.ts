@@ -4,10 +4,13 @@ import { migrate } from '../../../database/migrate.ts';
 
 export const OWNER_URL = process.env.TEST_OWNER_URL ?? 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
 export const ROLE_PASSWORD = 'local-only'; // roles are shared with the development database
+/** Another name lets a second run (say, one failing seed) go on beside a long one. */
+const TEST_DB = process.env.TEST_DB ?? 'pos_test';
+if (!/^pos_test\w*$/.test(TEST_DB)) throw new Error('TEST_DB must start with pos_test');
 
 export function testUrl(role = 'postgres') {
   const url = new URL(OWNER_URL);
-  url.pathname = '/pos_test';
+  url.pathname = `/${TEST_DB}`;
   if (role !== 'postgres') {
     url.username = role;
     url.password = ROLE_PASSWORD;
@@ -20,8 +23,8 @@ export default async function setup() {
   await admin.connect().catch(() => {
     throw new Error('No test database. Run "npm run infra:up" first.');
   });
-  await admin.query('drop database if exists pos_test with (force)');
-  await admin.query('create database pos_test');
+  await admin.query(`drop database if exists ${TEST_DB} with (force)`);
+  await admin.query(`create database ${TEST_DB}`);
   await admin.end();
   await migrate(testUrl(), ROLE_PASSWORD);
 }

@@ -5,16 +5,15 @@ import { type Tx, withResolvedTenant } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
 import { COOKIES, DEVICE_COOKIE_SECONDS, setCookie } from '../../http/cookies.ts';
 import { AppError, found } from '../../http/errors.ts';
+import { pinProblem, staffWithPin, tryPin } from '../../http/pin.ts';
 import { asDevice, publicRoute, staffRoute } from '../../http/routes.ts';
-import { checkPin, newEnrolmentCode, newToken, sha256 } from '../../http/secrets.ts';
+import { newEnrolmentCode, newToken, sha256 } from '../../http/secrets.ts';
 import { PIN_SESSION_HOURS, requireBranch } from '../../http/session.ts';
 import { writeAudit } from '../audit/index.ts';
 import { emitEvent } from '../events/index.ts';
 import { loadSubscription } from '../tenancy/index.ts';
 import { openSession } from './sign-in.ts';
 
-const MAX_PIN_TRIES = 5;
-const PIN_LOCK_MINUTES = 5;
 const CODE_MINUTES = 10;
 
 const byDevice = (request: FastifyRequest) => {
@@ -195,82 +194,17 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
     handler: async ({ body, request, reply }) => {
       // A wrong PIN is an answer, not an exception: the count of failures must be committed.
       const outcome = await asDevice(deps, request, async (tx, device) => {
-        const staff = await staffWithPin(tx, device.branch_id)
-          .where('s.id', '=', body.staff_id)
-          .select([
-            's.id',
-            's.display_name',
-            's.pin_hash',
-            's.pin_failed_count',
-            sql<boolean>`s.pin_locked_until > now()`.as('locked'),
-          ])
-          .modifyEnd(sql`for update of s`) // attempts count one after another, even when sent together
-          .executeTakeFirst();
-        if (!staff?.pin_hash) return 'wrong';
-        if (staff.locked) return 'locked';
-
-        if (await checkPin(staff.pin_hash, body.pin, deps.config.PIN_PEPPER)) {
-          await tx
-            .updateTable('staff_members')
-            .set({ pin_failed_count: 0, pin_locked_until: null })
-            .where('id', '=', staff.id)
-            .execute();
-          return { token: await openSession(tx, request, device.restaurant_id, staff.id, device.device_id) };
-        }
-
-        const failures = staff.pin_failed_count + 1;
-        const lock = failures >= MAX_PIN_TRIES;
-        await tx
-          .updateTable('staff_members')
-          .set({
-            pin_failed_count: lock ? 0 : failures,
-            pin_locked_until: lock ? sql<Date>`now() + make_interval(mins => ${PIN_LOCK_MINUTES}::int)` : null,
-          })
-          .where('id', '=', staff.id)
-          .execute();
-        if (lock) {
-          await writeAudit(tx, {
-            actor_type: 'system',
-            device_id: device.device_id,
-            branch_id: device.branch_id,
-            action: 'staff.pin_locked',
-            entity_type: 'staff_member',
-            entity_id: staff.id,
-            after: { name: staff.display_name },
-            ip: request.ip,
-          });
-        }
-        return lock ? 'locked' : 'wrong';
+        const place = { branchId: device.branch_id, deviceId: device.device_id, ip: request.ip };
+        const result = await tryPin(tx, deps, place, staffWithPin(tx, device.branch_id), body);
+        if (result !== 'correct') return result;
+        return { token: await openSession(tx, request, device.restaurant_id, body.staff_id, device.device_id) };
       });
-
-      if (outcome === 'locked') {
-        throw new AppError(423, 'PIN_LOCKED', `Too many wrong PINs. Try again in ${PIN_LOCK_MINUTES} minutes.`);
-      }
-      if (outcome === 'wrong') throw new AppError(401, 'WRONG_PIN', 'This PIN is wrong.');
+      if (typeof outcome === 'string') throw pinProblem(outcome);
       setCookie(reply, deps.config, 'session', outcome.token, PIN_SESSION_HOURS * 3_600);
       return {};
     },
   });
 }
-
-const staffWithPin = (tx: Tx, branchId: string) =>
-  tx
-    .selectFrom('staff_members as s')
-    .innerJoin('roles as r', 'r.id', 's.role_id')
-    .where('s.status', '=', 'active')
-    .where('s.pin_hash', 'is not', null)
-    .where((eb) =>
-      eb.or([
-        eb('r.key', '=', 'owner'),
-        eb.exists(
-          eb
-            .selectFrom('staff_branches as sb')
-            .whereRef('sb.staff_id', '=', 's.id')
-            .where('sb.branch_id', '=', branchId)
-            .select('sb.staff_id'),
-        ),
-      ]),
-    );
 
 /** The lock makes enrolments of one restaurant wait for each other, so two cannot take the last place. */
 async function requireDeviceSlot(tx: Tx) {

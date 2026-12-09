@@ -10,6 +10,7 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
   const orders = await tx
     .selectFrom('orders as o')
     .leftJoin('staff_members as s', 's.id', 'o.decided_by_staff_id')
+    .leftJoin('staff_members as c', 'c.id', 'o.created_by_staff_id')
     .where('o.id', 'in', ids)
     .select([
       'o.id',
@@ -20,13 +21,18 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
       'o.source',
       'o.guest_session_id',
       's.display_name as decided_by',
+      'c.display_name as taken_by',
       sql<number>`extract(epoch from now() - o.placed_at)::int`.as('waiting_seconds'),
-      // The table where the party sits, or sat last.
-      sql<string>`(
-        select t.label from app.table_session_tables st
+      // The tables where the party sits, or sat when it left: closing does not rename them.
+      // Those are the ones freed by the closing itself, at its `now()`: a move that committed
+      // while the closing waited has a later time, so "the latest release" would be wrong.
+      sql<string>`coalesce((
+        select string_agg(t.label, ' + ' order by length(t.label), t.label)
+        from app.table_session_tables st
         join app.dining_tables t on t.id = st.table_id
+        join app.table_sessions v on v.id = st.session_id
         where st.session_id = o.table_session_id
-        order by st.released_at is null desc, st.attached_at desc limit 1)`.as('table'),
+          and st.released_at is not distinct from v.closed_at), '')`.as('table'),
     ])
     .execute();
   const items = await tx
@@ -41,6 +47,10 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
       'i.food_type',
       'i.instructions',
       sql<number>`i.quantity - i.cancelled_quantity`.as('quantity'),
+      'i.cancelled_quantity',
+      sql<string | null>`(
+        select string_agg(distinct x.reason, ', ') from app.order_item_cancellations x
+        where x.order_item_id = i.id)`.as('cancel_reason'),
       sql<string>`(i.quantity - i.cancelled_quantity) * (i.unit_price_paise + i.modifiers_paise)`.as('total_paise'),
       sql<string[]>`array(
         select m.option_name from app.order_item_modifiers m
@@ -57,6 +67,7 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
         size: i.variant_name === 'Regular' ? null : i.variant_name,
         food_type: i.food_type,
         quantity: i.quantity,
+        cancelled: i.cancelled_quantity ? { quantity: i.cancelled_quantity, reason: i.cancel_reason ?? '' } : null,
         options: i.options,
         instructions: i.instructions,
         total_paise: Number(i.total_paise),
@@ -77,7 +88,10 @@ export async function loadOrders(tx: Tx, ids: string[]): Promise<Loaded[]> {
 
 export const forStaff = ({ guest_session_id, waiting_seconds, ...order }: Loaded): StaffOrder => order;
 
-export const forGuest = ({ guest_session_id, table, source, decided_by, ...order }: Loaded, guestId: string) => ({
+export const forGuest = (
+  { guest_session_id, table, source, decided_by, taken_by, ...order }: Loaded,
+  guestId: string,
+) => ({
   ...order,
   mine: guest_session_id === guestId,
 });

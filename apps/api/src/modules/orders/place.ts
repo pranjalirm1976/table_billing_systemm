@@ -1,7 +1,8 @@
 import { type guestOrderBody, isAvailable, isServed, type Menu } from '@pos/contracts';
-import { sql } from 'kysely';
+import { type InsertObject, sql } from 'kysely';
 import type { z } from 'zod';
 import type { Tx } from '../../db/index.ts';
+import type { DB } from '../../db/types.ts';
 import { AppError } from '../../http/errors.ts';
 import type { GuestAuth } from '../../http/routes.ts';
 import { sha256 } from '../../http/secrets.ts';
@@ -29,8 +30,14 @@ export async function placeGuestOrder(
   cart: Cart,
   /** Read only when needed: a repeated request gets its order without any further check. */
   load: { branch: () => Promise<Branch>; menu: () => Promise<Menu> },
-): Promise<{ id: string; visitId: string | null; created: 'pending_approval' | 'confirmed' | null }> {
-  const tableId = await lockGuestTable(tx, guest);
+): Promise<{
+  id: string;
+  visitId: string | null;
+  created: 'pending_approval' | 'confirmed' | null;
+  /** The visit this phone belonged to before, when the order put it into another one. */
+  leftVisitId: string | null;
+}> {
+  const { tableId, visitId: before } = await lockGuestTable(tx, guest);
 
   const first = await tx
     .selectFrom('orders')
@@ -41,16 +48,16 @@ export async function placeGuestOrder(
     if (first.guest_session_id !== guest.guest_session_id) {
       throw new AppError(422, 'IDEMPOTENCY_KEY_REUSED', 'This order key belongs to someone else.');
     }
-    return { id: first.id, visitId: first.table_session_id, created: null };
+    return { id: first.id, visitId: first.table_session_id, created: null, leftVisitId: null };
   }
 
   const branch = await load.branch();
   const live = await liveVisit(tx, guest, tableId);
-  const hash = cartHash(cart);
+  const hash = cartHash(cart.items);
   await requireReasonable(tx, guest, live?.id ?? null, hash, cart.confirm_repeat);
 
-  const lines = priceCart(cart, await load.menu(), branch.clock);
-  const total = lines.reduce((sum, l) => sum + l.quantity * (l.unit_price_paise + l.modifiers_paise), 0);
+  const lines = priceCart(cart.items, await load.menu(), branch.clock);
+  const total = totalOf(lines);
   if (total !== cart.expected_total_paise) {
     throw new AppError(409, 'PRICE_CHANGED', 'Prices have changed. Please check your order again.', {
       total_paise: total,
@@ -78,22 +85,44 @@ export async function placeGuestOrder(
     (branch.approval_mode === 'approve_first' && Boolean(live) && (await hasConfirmedOrder(tx, visit.id)));
   const status = trusted && total <= branch.max_order_paise ? 'confirmed' : 'pending_approval';
 
+  const order = await insertOrder(tx, lines, branch.prices_include_tax, {
+    restaurant_id: guest.restaurant_id,
+    branch_id: guest.branch_id,
+    table_session_id: visit.id,
+    guest_session_id: guest.guest_session_id,
+    source: 'qr',
+    status,
+    client_request_id: cart.client_request_id,
+    cart_hash: hash,
+    decided_at: status === 'confirmed' ? sql<Date>`now()` : null,
+  });
+  return {
+    id: order.id,
+    visitId: visit.id,
+    created: status,
+    leftVisitId: before && before !== visit.id ? before : null,
+  };
+}
+
+type Lines = ReturnType<typeof priceCart>;
+export const totalOf = (lines: Lines) =>
+  lines.reduce((sum, l) => sum + l.quantity * (l.unit_price_paise + l.modifiers_paise), 0);
+
+/** Writes an order with its dishes and choices, under the next number of the day. */
+export async function insertOrder(
+  tx: Tx,
+  lines: Lines,
+  pricesIncludeTax: boolean,
+  values: Omit<InsertObject<DB, 'orders'>, 'business_date' | 'order_no'> & { branch_id: string; restaurant_id: string },
+) {
   const order = await tx
     .insertInto('orders')
     .values({
-      restaurant_id: guest.restaurant_id,
-      branch_id: guest.branch_id,
-      table_session_id: visit.id,
-      guest_session_id: guest.guest_session_id,
-      source: 'qr',
-      status,
-      client_request_id: cart.client_request_id,
-      cart_hash: hash,
-      decided_at: status === 'confirmed' ? sql<Date>`now()` : null,
-      business_date: businessDate(guest.branch_id),
-      order_no: sql<number>`app.next_counter(${guest.branch_id}::uuid, ${businessDate(guest.branch_id)}, 'order')`,
+      ...values,
+      business_date: businessDate(values.branch_id),
+      order_no: sql<number>`app.next_counter(${values.branch_id}::uuid, ${businessDate(values.branch_id)}, 'order')`,
     })
-    .returning('id')
+    .returning(['id', 'order_no'])
     .executeTakeFirstOrThrow();
   const items = await tx
     .insertInto('order_items')
@@ -101,9 +130,9 @@ export async function placeGuestOrder(
       lines.map(({ options, ...line }, line_no) => ({
         ...line,
         line_no,
-        restaurant_id: guest.restaurant_id,
+        restaurant_id: values.restaurant_id,
         order_id: order.id,
-        price_includes_tax: branch.prices_include_tax,
+        price_includes_tax: pricesIncludeTax,
         tax_group_id: taxGroupOf(line.menu_item_id),
       })),
     )
@@ -112,15 +141,15 @@ export async function placeGuestOrder(
   const options = items.flatMap((item) =>
     (lines[item.line_no]?.options ?? []).map((option) => ({
       ...option,
-      restaurant_id: guest.restaurant_id,
+      restaurant_id: values.restaurant_id,
       order_item_id: item.id,
     })),
   );
   if (options.length) await tx.insertInto('order_item_modifiers').values(options).execute();
-  return { id: order.id, visitId: visit.id, created: status };
+  return order;
 }
 
-const businessDate = (branchId: string) => sql<string>`(
+export const businessDate = (branchId: string) => sql<string>`(
   select app.business_date(now(), b.timezone, b.business_day_start) from app.branches b where b.id = ${branchId})`;
 
 /** The dish decides, then its category, then the restaurant. Null when no tax was set up. */
@@ -128,20 +157,39 @@ const taxGroupOf = (dishId: string) => sql<string | null>`(
   select coalesce(i.tax_group_id, c.tax_group_id, (select g.id from app.tax_groups g where g.is_default))
   from app.menu_items i join app.menu_categories c on c.id = i.category_id where i.id = ${dishId})`;
 
-/** The table of the party, which staff may have moved, or the one whose code was scanned. */
-export async function lockGuestTable(tx: Tx, guest: GuestAuth): Promise<string> {
-  const moved = guest.table_session_id
+/**
+ * Locks the table of the party, which staff may have moved or joined with another, or the
+ * one whose code was scanned. Read again after the lock until nothing moved meanwhile, so
+ * a phone that knew an old visit never opens a second one.
+ */
+export async function lockGuestTable(tx: Tx, guest: GuestAuth) {
+  const locked = new Set<string>();
+  for (;;) {
+    const seat = await guestSeat(tx, guest);
+    if (locked.has(seat.tableId)) return seat;
+    await tx.selectFrom('dining_tables').where('id', '=', seat.tableId).select('id').forUpdate().execute();
+    locked.add(seat.tableId);
+  }
+}
+
+async function guestSeat(tx: Tx, guest: GuestAuth) {
+  const own = await tx
+    .selectFrom('guest_sessions')
+    .where('id', '=', guest.guest_session_id)
+    .select('table_session_id')
+    .executeTakeFirstOrThrow();
+  const visitId = own.table_session_id;
+  const live = visitId
     ? await tx
         .selectFrom('table_session_tables')
-        .where('session_id', '=', guest.table_session_id)
+        .where('session_id', '=', visitId)
         .where('released_at', 'is', null)
+        .orderBy(sql`table_id = ${guest.table_id}`, 'desc') // the table whose code was scanned, if it still counts
         .orderBy('attached_at')
         .select('table_id')
         .executeTakeFirst()
-    : null;
-  const id = moved?.table_id ?? guest.table_id;
-  await tx.selectFrom('dining_tables').where('id', '=', id).select('id').forUpdate().execute();
-  return id;
+    : undefined;
+  return { tableId: live?.table_id ?? guest.table_id, visitId };
 }
 
 async function liveVisit(tx: Tx, guest: GuestAuth, tableId: string) {
@@ -213,16 +261,19 @@ const hasConfirmedOrder = async (tx: Tx, visitId: string) =>
       .executeTakeFirst(),
   );
 
-const cartHash = (cart: Cart) =>
+export const cartHash = (items: Cart['items']) =>
   sha256(
-    cart.items
+    items
       .map((i) => JSON.stringify([i.variant_id, i.quantity, [...i.option_ids].sort(), i.instructions]))
       .sort()
       .join('\n'),
   );
 
-/** Prices come from the menu as it is now. The guest's phone only names what it wants. */
-function priceCart(cart: Cart, menu: Menu, clock: string) {
+/**
+ * Prices come from the menu as it is now. The guest's phone only names what it wants.
+ * `clock` null: staff, who may serve outside a category's hours.
+ */
+export function priceCart(cart: Cart['items'], menu: Menu, clock: string | null) {
   const categories = new Map(menu.categories.map((c) => [c.id, c]));
   const groups = new Map(menu.modifier_groups.map((g) => [g.id, g]));
   const byVariant = new Map(
@@ -231,10 +282,10 @@ function priceCart(cart: Cart, menu: Menu, clock: string) {
   const gone = new Set<string>();
   const unavailable: string[] = [];
 
-  const lines = cart.items.flatMap((item) => {
+  const lines = cart.flatMap((item) => {
     const match = byVariant.get(item.variant_id);
     const category = match && categories.get(match.dish.category_id);
-    if (!match || !category || !isAvailable(match.dish) || !isServed(category, clock)) {
+    if (!match || !category || !isAvailable(match.dish) || (clock !== null && !isServed(category, clock))) {
       if (match) gone.add(match.dish.name);
       unavailable.push(item.variant_id);
       return [];

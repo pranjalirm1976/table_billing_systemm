@@ -1,11 +1,13 @@
 import { Button, formatDate, Notice, RequestError } from '@pos/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link, Outlet } from '@tanstack/react-router';
-import { type ReactNode, useCallback, useEffect } from 'react';
+import { Link, Outlet, useNavigate } from '@tanstack/react-router';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { useAlarm } from './alarm.ts';
 import { useInbox } from './data.ts';
 import { useHeartbeat, useIdleLock, useLive } from './live.ts';
+import { forgetScreens } from './offline.ts';
 import { AlarmContext } from './orders.tsx';
+import { type Outgoing, outbox, useOutbox, useOutboxSender } from './outbox.ts';
 import { leave as endSession, useCan, useMe } from './session.ts';
 
 export function Shell() {
@@ -18,11 +20,16 @@ export function Shell() {
   const leave = useCallback(async () => {
     await endSession();
     // Nothing of this person's data may remain for the next one.
+    await forgetScreens();
     client.clear();
     location.assign('/');
   }, [client]);
   useHeartbeat(onDevice);
-  useIdleLock(onDevice, leave);
+  // Unlocking needs the server: without a connection the waiter would be locked out.
+  useIdleLock(onDevice && live, leave);
+  useOutboxSender(client, live);
+  const outgoing = useOutbox();
+  const offline = useLongerThan(!live, 4_000);
 
   const accepts = can('orders.approve');
   const inbox = useInbox(accepts);
@@ -89,6 +96,15 @@ export function Shell() {
         </p>
       </header>
       <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 print:max-w-none print:p-0">
+        {offline && (
+          <div className="mb-4 print:hidden">
+            <Notice tone="wait">
+              Not connected. You can keep taking orders: they are saved on this device and sent when the connection is
+              back.
+            </Notice>
+          </div>
+        )}
+        <OutboxNotices entries={outgoing} />
         {can('subscription.manage') && <RenewalReminder />}
         {alarm.blocked && (
           <div className="mb-6 print:hidden">
@@ -99,6 +115,57 @@ export function Shell() {
           <Outlet />
         </AlarmContext>
       </main>
+    </div>
+  );
+}
+
+/** True once `condition` has held for `ms`: connecting after a page load is not an outage. */
+function useLongerThan(condition: boolean, ms: number) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (!condition) return setLong(false);
+    const timer = setTimeout(() => setLong(true), ms);
+    return () => clearTimeout(timer);
+  }, [condition, ms]);
+  return long;
+}
+
+/** Orders this device holds. A refused one stays in view until someone decides about it. */
+function OutboxNotices({ entries }: { entries: Outgoing[] }) {
+  const navigate = useNavigate();
+  const waiting = entries.filter((e) => e.state !== 'refused');
+  const refused = entries.filter((e) => e.state === 'refused');
+  if (!entries.length) return null;
+  return (
+    <div className="mb-4 grid gap-2 print:hidden">
+      {waiting.length > 0 && (
+        <Notice tone="wait">
+          {waiting.length === 1
+            ? `The order for table ${waiting[0]?.table_label} is saved on this device and not sent yet.`
+            : `${waiting.length} orders are saved on this device and not sent yet.`}
+        </Notice>
+      )}
+      {refused.map((entry) => (
+        <div key={entry.id} className="grid gap-3 rounded-base bg-late-soft px-4 py-3 text-late" role="alert">
+          <p>
+            <strong>The order for table {entry.table_label} was not accepted.</strong> {entry.problem}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              look="plain"
+              onClick={async () => {
+                await outbox.reopen(entry);
+                await navigate({ to: '/tables/$id', params: { id: entry.table_id } });
+              }}
+            >
+              Open table {entry.table_label}
+            </Button>
+            <Button look="danger" onClick={() => outbox.remove(entry.id)}>
+              Throw it away
+            </Button>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

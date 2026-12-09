@@ -154,6 +154,20 @@ State on 9 December 2026:
 | **Testing** | Randomised test: many clients act, drop and reconnect, then every screen must equal the database; merge while ordering |
 | **Done when** | That test passes 1,000 runs, and a waiter new to the app places a correct order within 10 minutes |
 
+State on 9 December 2026:
+
+| Part | State |
+|---|---|
+| Waiter ordering, table screen, phone layout | Done. One table screen for till and phone: dishes with search, short codes and a "Popular" list, new dishes kept per table until sent, the party's orders and running total |
+| Cancellation rules, manager PIN | Done. Free while nothing is started and under 5 minutes, otherwise a manager's PIN on the same device; the PIN travels in the request instead of a separate approval token ([04 §4.5](04-api-auth-security.md)) |
+| Transfer, join, merge, free one table | Done, automated tests, including orders that race with a merge |
+| Order history | Done: today for everyone, other days with `reports.view` |
+| Guest order tracking | Done: phones follow moves and merges, and see dishes taken back |
+| Queued orders during short drops | Done: outbox in IndexedDB, offline reload of the built till in the browser test |
+| Catch-up endpoint, snapshots | Not needed: a new connection says `hello` with the current number and screens reload what they show ([05 §5.8](05-workflows-realtime-offline.md)) |
+| Randomised test, 1,000 runs | Done: 1,000 of 1,000 passed, `npm run test:random -- 1000 6`, with 24,909 orders, 3,945 joins and merges, 2,550 moves, 4,403 dropped connections and 1,437 outages. Earlier runs found four real faults, all fixed with their own tests: an order renamed when its table closed, a phone not told of its new visit, calls made after a visit ended never reaching the phone, and the wrong table named when a close waited for a move. On one computer, against a local database |
+| A waiter new to the app places a correct order within 10 minutes | **Open.** Needs a real person; the browser test takes the same path in a few seconds |
+
 ### Phase 5: Kitchen and printing (3 weeks)
 
 | | |

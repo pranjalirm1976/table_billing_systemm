@@ -4,6 +4,7 @@ import { api, Button, Entrance, Field, Form, type FormValues, Notice, RequestErr
 import { useEffect, useState } from 'react';
 import { useAlarm } from './alarm.ts';
 import { useHeartbeat } from './live.ts';
+import { useOutbox } from './outbox.ts';
 
 type Page = 'login' | 'signup' | 'reset' | 'connect';
 type Login = { email: string; password: string; totp?: string };
@@ -279,6 +280,7 @@ export function PinScreen({ home, onSignedIn }: { home: DeviceHome; onSignedIn: 
   const [person, setPerson] = useState<DeviceHome['staff'][number] | null>(null);
   const waiting = useHeartbeat(true, 10);
   const { blocked } = useAlarm(waiting, true);
+  const unsent = useOutbox().length;
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-2xl content-center gap-6 px-5 py-8">
       <header className="flex flex-wrap items-baseline justify-between gap-2">
@@ -293,6 +295,12 @@ export function PinScreen({ home, onSignedIn }: { home: DeviceHome; onSignedIn: 
             {waiting === 1 ? '1 order or call is' : `${waiting} orders or calls are`} waiting.
           </strong>{' '}
           {blocked && 'Tap anywhere to turn on the sound.'}
+        </Notice>
+      )}
+      {unsent > 0 && (
+        <Notice tone="wait">
+          {unsent === 1 ? 'An order taken on this device is' : `${unsent} orders taken on this device are`} not sent
+          yet. Sign in to send {unsent === 1 ? 'it' : 'them'}.
         </Notice>
       )}
       {person ? (

@@ -157,7 +157,7 @@ test('a guest scans, orders over a bad connection and is served', async ({ brows
   watch(kabir);
   await kabir.getByRole('button', { name: 'Add Chicken Biryani' }).click();
   await kabir.getByRole('button', { name: 'Add', exact: true }).click();
-  await expect(kabir.getByText('Please choose what is marked above.')).toBeVisible();
+  await expect(kabir.getByText('Please choose what is marked.')).toBeVisible();
   await kabir.getByLabel('Full').check();
   await kabir.getByLabel('Boondi').check();
   await picture(kabir, '58-guest-choices');
@@ -167,6 +167,7 @@ test('a guest scans, orders over a bad connection and is served', async ({ brows
   await picture(kabir, '59-guest-cart');
   await kabir.getByRole('button', { name: /View order/ }).click();
   await kabir.getByRole('button', { name: 'Add a note for Chicken Biryani' }).click();
+  await expect(kabir.getByLabel('Note for Chicken Biryani')).toBeFocused();
   await kabir.keyboard.type('Not too spicy');
   await picture(kabir, '60-guest-order-note');
   await kabir.getByRole('button', { name: 'Send order, ₹460' }).click();
@@ -179,9 +180,9 @@ test('a guest scans, orders over a bad connection and is served', async ({ brows
 
   // ── Staff see the call, the orders and the total ──
   await owner.getByRole('button', { name: 'Table 3, Seated, Wants bill' }).click();
-  await expect(dialog.getByText('Not too spicy')).toBeVisible();
+  await expect(owner.getByText('Not too spicy')).toBeVisible();
   await picture(owner, '62-visit');
-  await dialog.getByRole('button', { name: 'Wants bill: done' }).click();
+  await owner.getByRole('button', { name: 'Wants bill: done' }).click();
   await expect(kabir.getByRole('button', { name: 'Ask for the bill' })).toBeEnabled();
 
   // ── A joke from outside is refused, and the table is free again ──
@@ -204,9 +205,10 @@ test('a guest scans, orders over a bad connection and is served', async ({ brows
   await picture(waiter, '66-phone-orders-done');
 
   // ── The party leaves ──
-  await dialog.getByRole('button', { name: 'Guests left, free table 3' }).click();
+  await owner.getByRole('button', { name: 'Guests left, free table 3' }).click();
   await expect(asha.getByRole('heading', { name: 'Thank you for your visit' })).toBeVisible({ timeout: 3000 });
-  await expect(owner.getByText('0 of 6 tables seated')).toBeVisible();
+  await owner.getByRole('link', { name: 'Floor', exact: true }).click();
+  await expect(owner.getByText('0 parties, 0 of 6 tables')).toBeVisible();
 
   // ── A pause reaches a phone that opens the menu ──
   await qrSettings();

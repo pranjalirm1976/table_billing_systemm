@@ -110,6 +110,7 @@ export async function loadVisit(tx: Tx, guest: GuestAuth, branch: Branch): Promi
         .selectFrom('table_session_tables')
         .where('session_id', '=', joined.id)
         .orderBy(sql`released_at is null`, 'desc')
+        .orderBy(sql`table_id = ${guest.table_id}`, 'desc')
         .orderBy('attached_at')
         .select('table_id')
         .executeTakeFirst()
@@ -138,7 +139,6 @@ export async function loadVisit(tx: Tx, guest: GuestAuth, branch: Branch): Promi
   );
   const requests = await tx
     .selectFrom('service_requests')
-    .where('table_id', '=', table.id)
     .where('resolved_at', 'is', null)
     .where((eb) =>
       eb.or([
@@ -147,6 +147,7 @@ export async function loadVisit(tx: Tx, guest: GuestAuth, branch: Branch): Promi
       ]),
     )
     .select('kind')
+    .distinct()
     .$narrowType<{ kind: ServiceKind }>()
     .execute();
 

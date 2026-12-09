@@ -70,11 +70,20 @@ export function TableView({ home, setVisit }: { home: GuestHome; setVisit: (visi
                   {order.items.map((item) => (
                     <li key={item.id} className="flex justify-between gap-4 pt-2">
                       <span>
-                        <span className="tabular-nums">{item.quantity} × </span>
-                        {item.name}
+                        <span className={item.quantity || refused ? '' : 'text-quiet line-through'}>
+                          <span className="tabular-nums">
+                            {refused ? item.quantity + (item.cancelled?.quantity ?? 0) : item.quantity} ×{' '}
+                          </span>
+                          {item.name}
+                        </span>
                         {(item.size || item.options.length > 0 || item.instructions) && (
                           <span className="block text-sm text-quiet">
                             {[item.size, ...item.options, item.instructions].filter(Boolean).join(', ')}
+                          </span>
+                        )}
+                        {item.cancelled && !refused && (
+                          <span className="block text-sm text-late no-underline">
+                            {item.cancelled.quantity} taken back: {item.cancelled.reason}
                           </span>
                         )}
                       </span>

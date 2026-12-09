@@ -26,6 +26,7 @@
     "typecheck": "tsc -p apps/api && tsc -p apps/pos && tsc -p apps/admin && tsc -p apps/guest",
     "test": "vitest run",
     "test:load": "node apps/api/test/load.ts",
+    "test:random": "node apps/api/test/random-run.ts",
     "test:e2e": "playwright test",
     "build": "npm run build -w apps/pos && npm run build -w apps/admin && npm run build -w apps/guest"
   },

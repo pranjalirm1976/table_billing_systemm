@@ -200,6 +200,8 @@ export function guestRoutes(app: FastifyInstance, deps: Deps) {
         branch: () => openBranch(tx, guest.branch_id),
         menu: () => loadMenu(tx, guest.branch_id, deps.images.url),
       });
+      // Its earlier visit ended without anything served: the phone's live stream moves along.
+      if (order.leftVisitId) emit(guest.branch_id, 'guest.moved', guest.guest_session_id, order.leftVisitId);
       if (order.created) {
         const type = order.created === 'confirmed' ? 'order.confirmed' : 'order.placed';
         emit(guest.branch_id, type, order.id, order.visitId);
@@ -219,11 +221,12 @@ export function guestRoutes(app: FastifyInstance, deps: Deps) {
     body: serviceRequestBody,
     handler: async ({ tx, guest, body, emit }) => {
       const branch = await openBranch(tx, guest.branch_id);
-      const tableId = await lockGuestTable(tx, guest);
-      const visit = guest.table_session_id
+      const seat = await lockGuestTable(tx, guest);
+      const tableId = seat.tableId;
+      const visit = seat.visitId
         ? await tx
             .selectFrom('table_sessions')
-            .where('id', '=', guest.table_session_id)
+            .where('id', '=', seat.visitId)
             .select(['id', 'status'])
             .forUpdate()
             .executeTakeFirst()
@@ -248,8 +251,9 @@ export function guestRoutes(app: FastifyInstance, deps: Deps) {
         .onConflict((c) => c.columns(['table_id', 'kind']).where('resolved_at', 'is', null).doNothing())
         .returning('id')
         .executeTakeFirst();
-      if (request) emit(guest.branch_id, 'service.requested', request.id, visitId);
-      return loadVisit(tx, guest, branch);
+      // Without a visit, the event still goes to this phone's stream, which follows its ended visit.
+      if (request) emit(guest.branch_id, 'service.requested', request.id, visitId ?? seat.visitId);
+      return loadVisit(tx, { ...guest, table_session_id: seat.visitId }, branch);
     },
   });
 }

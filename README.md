@@ -53,8 +53,9 @@ Two-step login is set up at the first visit.
 |---|---|
 | `npm run lint` · `npm run typecheck` · `npm run build` | Static checks |
 | `npm test` | API, tenant isolation, login service. Uses its own database |
-| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, and guests who order by phone, in real browsers. Leaves test restaurants in the local database |
+| `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, guests who order by phone, and waiters at work, including the built till taking an order without a connection, in real browsers. Leaves test restaurants in the local database |
 | `npm run test:load` | 200 guests order at 40 tables, on bad connections. Uses the test database |
+| `npm run test:random -- 1000 6` | The randomised test: waiters, tills and phones order, move, join, close and lose their connection at random, and every screen must then show what the database holds. 1,000 seeds, 6 at a time. `SEED=n` starts elsewhere; `-- 10,42` repeats exactly those seeds; `DEBUG=1` prints the screens of a failure (slower, so it can cause failures of its own). Uses the test database: run nothing else on it meanwhile |
 
 ## Where things are
 

@@ -1,10 +1,10 @@
-// Orders that guests send from their phones, and their calls for a waiter.
-import type { QrOrdering, ServiceKind, StaffOrder } from '@pos/contracts';
+// Orders waiting for a person, calls for a waiter, and the day's orders.
+import type { OrderHistory, QrOrdering, ServiceKind, StaffOrder } from '@pos/contracts';
 import { api, Button, Dialog, Field, FoodMark, Form, formatClock, formatRupees, Notice, useAction } from '@pos/ui';
 import { Link } from '@tanstack/react-router';
 import { createContext, type ReactNode, useContext, useState } from 'react';
 import type { useAlarm } from './alarm.ts';
-import { useInbox, useQrOrdering, useRefresh } from './data.ts';
+import { useBranchId, useHistory, useInbox, useQrOrdering, useRefresh } from './data.ts';
 import { minutesSince, useNow } from './now.ts';
 import { useCan, useMe } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
@@ -119,12 +119,17 @@ export const OrderLines = ({ order }: { order: StaffOrder }) => (
           <span className="flex h-[1.5em] items-center">
             <FoodMark type={item.food_type} />
           </span>
-          <span className="min-w-0">
+          <span className={`min-w-0 ${item.quantity ? '' : 'text-quiet line-through'}`}>
             {item.name}
             {(item.size || item.options.length > 0) && (
               <span className="text-quiet"> {[item.size, ...item.options].filter(Boolean).join(', ')}</span>
             )}
             {item.instructions && <strong className="block break-words">{item.instructions}</strong>}
+            {item.cancelled && (
+              <span className="block text-sm text-late">
+                {item.cancelled.quantity} cancelled: {item.cancelled.reason}
+              </span>
+            )}
           </span>
         </span>
         <span className="tabular-nums">{formatRupees(item.total_paise)}</span>
@@ -151,6 +156,8 @@ export function Decide({ order }: { order: StaffOrder }) {
 const STATUS = { pending_approval: 'Waiting', confirmed: 'Accepted', rejected: 'Rejected', cancelled: 'Cancelled' };
 
 export function orderStatus(order: StaffOrder) {
+  if (order.source === 'waiter')
+    return order.status === 'confirmed' ? `Taken by ${order.taken_by}` : STATUS[order.status];
   if (order.status === 'confirmed' && !order.decided_by) return 'Accepted automatically';
   return `${STATUS[order.status]}${order.decided_by ? ` by ${order.decided_by}` : ''}`;
 }
@@ -161,7 +168,7 @@ export function OrdersPage() {
   const can = useCan();
   const qr = useQrOrdering();
   if (!query.data) return <Loading query={query} />;
-  const { waiting, requests, recent } = query.data;
+  const { waiting, requests } = query.data;
   const nothing = !waiting.length && !requests.length;
   return (
     <>
@@ -219,34 +226,90 @@ export function OrdersPage() {
           )}
         </p>
       )}
-      {recent.length > 0 && (
-        <section className="mt-8 grid gap-2">
-          <h2 className="text-lg font-semibold">Earlier today</h2>
-          <ul className="divide-y divide-line border-y border-line bg-white">
-            {recent.map((order) => (
-              <li key={order.id}>
-                <details>
-                  <summary className="grid min-h-12 grid-cols-[auto_1fr_auto] items-center gap-4 px-4 py-2">
-                    <span className="font-semibold">Table {order.table}</span>
-                    <span className={order.status === 'rejected' ? 'text-late' : 'text-quiet'}>
-                      {orderStatus(order)}, {formatClock(order.placed_at)}
-                    </span>
-                    <span className="tabular-nums">{formatRupees(order.total_paise)}</span>
-                  </summary>
-                  <div className="grid gap-2 px-4 pb-4">
-                    <p className="text-sm text-quiet">
-                      Order {order.order_no}
-                      {order.status_reason && `: ${order.status_reason}`}
-                    </p>
-                    <OrderLines order={order} />
-                  </div>
-                </details>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <OrderHistoryList />
     </>
+  );
+}
+
+/** Today's decided orders for everyone; earlier days for those who see reports. */
+function OrderHistoryList() {
+  const can = useCan();
+  const [date, setDate] = useState<string | undefined>(undefined);
+  const query = useHistory(date);
+  const [more, setMore] = useState<StaffOrder[]>([]);
+  const [next, setNext] = useState<number | null | undefined>(undefined);
+  const { run, busy, error } = useAction();
+  const branchId = useBranchId();
+  const orders = [...(query.data?.orders ?? []), ...more];
+  const after = next === undefined ? query.data?.next : next;
+  const pick = (value: string) => {
+    setDate(value || undefined);
+    setMore([]);
+    setNext(undefined);
+  };
+  return (
+    <section className="mt-8 grid gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">{date ? 'Orders of' : 'Earlier today'}</h2>
+        {can('reports.view') && (
+          <input
+            type="date"
+            aria-label="Day"
+            value={date ?? query.data?.date ?? ''}
+            max={new Date().toISOString().slice(0, 10)}
+            onChange={(event) => pick(event.target.value)}
+            className="min-h-12 rounded-base border border-line bg-white px-3"
+          />
+        )}
+      </div>
+      {!query.data && <Loading query={query} />}
+      {query.data && !orders.length && <p className="text-quiet">No orders on this day.</p>}
+      {orders.length > 0 && (
+        <ul className="divide-y divide-line border-y border-line bg-white">
+          {orders.map((order) => (
+            <li key={order.id}>
+              <details>
+                <summary className="grid min-h-12 grid-cols-[auto_1fr_auto] items-center gap-4 px-4 py-2">
+                  <span className="font-semibold">Table {order.table}</span>
+                  <span className={order.status === 'confirmed' ? 'text-quiet' : 'text-late'}>
+                    {orderStatus(order)}, {formatClock(order.placed_at)}
+                  </span>
+                  <span className="tabular-nums">{formatRupees(order.total_paise)}</span>
+                </summary>
+                <div className="grid gap-2 px-4 pb-4">
+                  <p className="text-sm text-quiet">
+                    Order {order.order_no}
+                    {order.taken_by && `, taken by ${order.taken_by}`}
+                    {order.status_reason && `: ${order.status_reason}`}
+                  </p>
+                  <OrderLines order={order} />
+                </div>
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+      {after && (
+        <Button
+          look="plain"
+          className="justify-self-start"
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              const day = date ?? query.data?.date ?? '';
+              const page = await api.get<OrderHistory>(
+                `/branches/${branchId}/orders/history?date=${day}&before=${after}`,
+              );
+              setMore((list) => [...list, ...page.orders]);
+              setNext(page.next);
+            })
+          }
+        >
+          Show older orders
+        </Button>
+      )}
+      {error}
+    </section>
   );
 }
 
