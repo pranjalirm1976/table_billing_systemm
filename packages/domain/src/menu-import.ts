@@ -101,6 +101,12 @@ const title = (text: string) =>
     .replace(/\b[a-z]/g, (c) => c.toUpperCase())
     .replace(/\b(\d+) ?(Ml|L|Ltr|G|Gm|Kg|Pcs?|Pieces?|Inch)\b/g, (_, n, unit) => `${n} ${unit.toLowerCase()}`);
 
+/** 'CHICKEN TIKKA' → 'Chicken Tikka'. Words without a vowel are abbreviations, like BBQ. */
+const calm = (text: string) =>
+  text === text.toUpperCase() && /[A-Z]{3}/.test(text)
+    ? text.replace(/[A-Z][A-Z'’]*/g, (w) => (/[AEIOUY]/.test(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w))
+    : text;
+
 function cellText(cell: Cell): string {
   if (cell === null || cell === undefined || cell instanceof Date) return '';
   // Spreadsheets store 99.9 as 99.90000000000001.
@@ -165,7 +171,8 @@ function readHeadings(row: string[]): Layout | null {
   return columns.name !== undefined && hasPrice ? { columns, sizes } : null;
 }
 
-export function parseMenu(input: Cell[][]): ImportResult {
+/** `defaultCategory` is for dishes above the first section, or sheets without any. */
+export function parseMenu(input: Cell[][], defaultCategory = 'Menu'): ImportResult {
   const rows = input.map((row) => row.map(cellText));
   const problems: ImportResult['problems'] = [];
   const headingAt = rows.slice(0, 20).findIndex((row) => readHeadings(row));
@@ -189,6 +196,12 @@ export function parseMenu(input: Cell[][]): ImportResult {
   const dishes = new Map<string, DraftDish>();
   const codes = new Set<string>();
   let category = '';
+  let emptySection: { line: number; name: string } | null = null;
+  /** A title without dishes below it may be a dish whose price is missing. It must not vanish. */
+  const reportEmptySection = () => {
+    if (emptySection) problems.push({ line: emptySection.line, message: `"${emptySection.name}" has no price.` });
+    emptySection = null;
+  };
 
   const readRow = (row: string[], offset: number): void => {
     const line = headingAt + offset + 2;
@@ -208,8 +221,11 @@ export function parseMenu(input: Cell[][]): ImportResult {
 
     if (!prices.length) {
       // A line with nothing but a title starts a new section.
-      if (columns.category === undefined && filled.length === 1) category = filled[0] ?? '';
-      else if (name) problem(`"${name}" has no price.`);
+      if (columns.category === undefined && filled.length === 1) {
+        reportEmptySection();
+        category = filled[0] ?? '';
+        emptySection = { line, name: category };
+      } else if (name) problem(`"${name}" has no price.`);
       return;
     }
     if (!name) {
@@ -224,6 +240,7 @@ export function parseMenu(input: Cell[][]): ImportResult {
         return '';
       }),
     );
+    name = calm(name);
     if (name.length > 120) {
       problem(`"${name.slice(0, 40)}…" is longer than 120 characters.`);
       return;
@@ -240,7 +257,8 @@ export function parseMenu(input: Cell[][]): ImportResult {
       amounts.forEach((price_paise, i) => void variants.push({ name: (names[i] ?? '').slice(0, 40), price_paise }));
     }
 
-    const section = tidy(category).slice(0, 80) || 'Menu';
+    emptySection = null;
+    const section = calm(tidy(category)).slice(0, 80) || defaultCategory;
     const key = `${section.toLowerCase()}\n${name.toLowerCase()}`;
     const same = dishes.get(key);
     if (same) {
@@ -273,6 +291,12 @@ export function parseMenu(input: Cell[][]): ImportResult {
     });
   };
   for (const [offset, row] of body.entries()) readRow(row, offset);
+  reportEmptySection();
+  for (const { variants } of dishes.values()) {
+    // Next to a 'Half' column a dish with one price stands under 'Full', but it has no sizes.
+    const [only] = variants;
+    if (only?.name === 'Full' && variants.length === 1) only.name = 'Regular';
+  }
   if (!dishes.size && !problems.length)
     problems.push({ line: headingAt + 1, message: 'There are no dishes below the headings.' });
   return { dishes: [...dishes.values()], problems };

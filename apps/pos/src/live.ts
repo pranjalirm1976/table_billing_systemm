@@ -6,6 +6,14 @@ import { useEffect, useState } from 'react';
 /** Which loaded data an event makes out of date. Loading it twice is harmless. */
 const AFFECTED: Record<string, string[]> = {
   'settings.changed': ['me', 'tax-registrations'],
+  'menu.changed': ['menu'],
+  'menu.availability_changed': ['menu'],
+  'stations.changed': ['stations', 'menu'],
+  'tables.changed': ['floor'],
+  'table.status_changed': ['floor'],
+  'session.opened': ['floor'],
+  'session.changed': ['floor'],
+  'session.closed': ['floor'],
   'device.enrolled': ['devices'],
   'device.removed': ['devices', 'me'],
 };

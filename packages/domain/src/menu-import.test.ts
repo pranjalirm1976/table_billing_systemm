@@ -43,6 +43,42 @@ describe('parseMenu', () => {
     ]);
   });
 
+  it('gives a dish with one price no size, although the sheet has half and full', () => {
+    expect(
+      short([
+        ['Item', 'Half', 'Full'],
+        ['Dal Fry', 110, 180],
+        ['Tomato Soup', '-', 120],
+      ]),
+    ).toEqual(['Menu: Dal Fry [veg] Half 110, Full 180', 'Menu: Tomato Soup [veg] Regular 120']);
+  });
+
+  it('calms names in capitals and keeps abbreviations', () => {
+    expect(
+      short([
+        ['ITEM', 'PRICE'],
+        ["CHEF'S BBQ", ''],
+        ['PANEER TIKKA (NV)', 280],
+        ['Paneer BBQ', 290],
+      ]),
+    ).toEqual(["Chef's BBQ: Paneer Tikka [non_veg] Regular 280", "Chef's BBQ: Paneer BBQ [veg] Regular 290"]);
+  });
+
+  it('reports a lonely name that is followed by no dishes', () => {
+    const { dishes, problems } = parseMenu([
+      ['Item', 'Price'],
+      ['Chef Special', ''],
+      ['BREADS', ''],
+      ['Naan', 45],
+      ['Fish Platter', ''],
+    ]);
+    expect(dishes.map((d) => `${d.category}: ${d.name}`)).toEqual(['Breads: Naan']);
+    expect(problems).toEqual([
+      { line: 2, message: '"Chef Special" has no price.' },
+      { line: 5, message: '"Fish Platter" has no price.' },
+    ]);
+  });
+
   it('finds the headings below a title, and sections written as single lines', () => {
     expect(
       short([
@@ -58,9 +94,9 @@ describe('parseMenu', () => {
         [3, 'Manchow', 130],
       ]),
     ).toEqual([
-      'TANDOOR: Chicken Tikka [non_veg] Regular 320',
-      'SOUPS: Hot & Sour [veg] Regular 120',
-      'SOUPS: Manchow [veg] Regular 130',
+      'Tandoor: Chicken Tikka [non_veg] Regular 320',
+      'Soups: Hot & Sour [veg] Regular 120',
+      'Soups: Manchow [veg] Regular 130',
     ]);
   });
 
@@ -71,7 +107,7 @@ describe('parseMenu', () => {
         ['Mains', 'Dal Makhani', 180, 320, 400],
         ['', 'Kadhai Paneer', '-', 340, 450],
       ]),
-    ).toEqual(['Mains: Dal Makhani [veg] Half 180, Full 320', 'Mains: Kadhai Paneer [veg] Full 340']);
+    ).toEqual(['Mains: Dal Makhani [veg] Half 180, Full 320', 'Mains: Kadhai Paneer [veg] Regular 340']);
     expect(
       short([
         ['Item', 'Price'],

@@ -18,6 +18,8 @@
   --color-wait-soft: #fdf1dc;
   --color-late: #b3261e;
   --color-late-soft: #fcebea;
+  /* The brown of the mark that Indian law requires for non-vegetarian food. */
+  --color-nonveg: #7b3f1d;
   --font-sans: "Anek Latin Variable", "Anek Devanagari Variable", system-ui, sans-serif;
   --radius-*: initial;
   --radius-base: 6px;

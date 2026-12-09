@@ -59,8 +59,10 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | GET, PATCH | `/restaurant` | `settings.manage` to change |
 | GET, POST, PATCH | `/branches`, `/branches/{id}` | `settings.manage` |
 | PUT | `/branches/{id}/qr-ordering` | `tables.manage`; on, off or pause |
-| GET, POST, PATCH | `/tax-registrations`, `/tax-groups` | `settings.manage` |
-| POST | `/tax-groups/{id}/rates` | `settings.manage`; a new dated rate |
+| GET, PUT | `/tax-registrations[/{id}]` | `settings.manage` |
+| GET, POST, PATCH | `/tax-groups[/{id}]` | `settings.manage`; reading needs `menu.manage` |
+| POST | `/tax-groups/{id}/rates` | `settings.manage`; a new dated rate, from tomorrow at the earliest |
+| DELETE | `/tax-groups/{id}/latest-rate` | `settings.manage`; only a planned rate, or one entered in the last 24 hours |
 | GET, POST, PATCH | `/staff`, `/staff/{id}` | `staff.manage` |
 | PUT | `/staff/{id}/pin` | Own PIN, or `staff.manage` |
 | GET, PUT | `/roles/{id}/permissions` | `staff.manage` |
@@ -71,10 +73,11 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | Method | Path | Permission |
 |---|---|---|
 | GET | `/menu?branch_id=` | Any staff; whole menu in one answer, with an `ETag` |
-| POST, PATCH, DELETE | `/menu/categories[/{id}]`, `/menu/items[/{id}]`, `/menu/modifier-groups[/{id}]` | `menu.manage` |
+| POST, PUT, DELETE | `/menu/categories[/{id}]`, `/menu/items[/{id}]`, `/menu/modifier-groups[/{id}]` | `menu.manage`; dishes and choices send their `version`, and an outdated one gets 409 `CHANGED_MEANWHILE` |
+| PUT | `/menu/categories/{id}/station` | `menu.manage`; where its dishes are cooked |
 | PUT | `/menu/sort-order` | `menu.manage` |
-| POST | `/menu/items/{id}/image-upload` | `menu.manage`; returns a one-time upload address |
-| POST | `/menu/import` | `menu.manage`; checks first, then applies |
+| POST | `/menu/images` | `menu.manage`; the picture itself as body, returns its path for the dish |
+| POST | `/menu/import` | `menu.manage`; all dishes or none. The browser reads the spreadsheet and shows a preview |
 | PUT | `/branches/{id}/menu-items/{itemId}/availability` | `menu.availability` |
 
 ### Tables and QR
@@ -85,6 +88,7 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | POST, PATCH, DELETE | `/tables[/{id}]`, `/areas[/{id}]` | `tables.manage` |
 | PUT | `/tables/{id}/manual-status` | `tables.operate` |
 | POST | `/tables/{id}/sessions` | `tables.operate`; seat a party |
+| PATCH | `/sessions/{id}` | `tables.operate`; number of guests |
 | GET | `/sessions/{id}` | Any staff; orders, running bill, guests, requests |
 | POST | `/sessions/{id}/transfer` | `tables.operate` |
 | POST | `/sessions/{id}/merge` | `tables.operate` |
@@ -332,7 +336,7 @@ One extra rule: a manager cannot give anyone a role with more rights than their 
 | Forged webhook | Signature checked on the raw body, unguessable path, then the payment is fetched from the gateway and compared |
 | The same webhook twice | Unique event ID and unique payment ID |
 | Script in a dish name or note | React escapes output; strict content policy; printers get control characters stripped |
-| Malicious image upload | Type and size checked, re-encoded by the worker, served from a separate domain |
+| Malicious image upload | Type and size checked, re-encoded by the API, served from a separate domain |
 | Stolen waiter phone | Revoke the device in settings |
 | Leaked database backup | Gateway secrets encrypted with a key held outside the database |
 | Your support staff browsing | No grants by default; owner permits it for up to 24 hours; audited |

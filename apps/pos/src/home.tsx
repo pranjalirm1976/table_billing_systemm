@@ -2,16 +2,20 @@ import type { AuditEntry, Device, StaffMember } from '@pos/contracts';
 import { api, Button, formatTime } from '@pos/ui';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { useFloor, useMenu, useTaxGroups } from './data.ts';
+import { FloorPage } from './floor.tsx';
 import { useCan, useMe } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
+import { SoldOutPage } from './sold-out.tsx';
 
+/** Everyone opens on their own work: the floor, or for the kitchen what has run out. */
 export function HomePage() {
-  const me = useMe();
   const can = useCan();
+  if (!can('tables.operate')) return <SoldOutPage />;
   return (
     <>
-      <PageTitle title={`Hello ${me.staff.display_name}`} />
-      {can('settings.manage') ? <FirstSteps /> : <p className="text-quiet">Tables appear here once they are set up.</p>}
+      {can('settings.manage') && <FirstSteps />}
+      <FloorPage />
     </>
   );
 }
@@ -21,24 +25,37 @@ function FirstSteps() {
   const branch = me.branches[0];
   const staff = useQuery({ queryKey: ['staff'], queryFn: () => api.get<{ staff: StaffMember[] }>('/staff') });
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => api.get<{ devices: Device[] }>('/devices') });
-  if (!staff.data || !devices.data) return <Loading query={staff.error ? staff : devices} />;
+  const menu = useMenu();
+  const floor = useFloor();
+  const taxes = useTaxGroups();
+  if (!staff.data || !devices.data || !menu.data || !floor.data || !taxes.data) return null;
 
   const steps = [
+    { done: floor.data.tables.length > 0, text: 'Add your tables', to: '/settings/tables' },
+    { done: menu.data.dishes.length > 0, text: 'Add your menu, from a spreadsheet or by hand', to: '/menu' },
+    {
+      done: taxes.data.length > 0,
+      text: 'Enter your GST details, if you are registered',
+      to: '/settings/taxes',
+      optional: true,
+    },
     { done: Boolean(branch?.address && branch.phone), text: 'Enter your address and phone number', to: '/settings' },
     { done: Boolean(branch?.fssai_number), text: 'Enter your FSSAI licence number', to: '/settings' },
     { done: staff.data.staff.length > 1, text: 'Add the people who work with you', to: '/staff' },
     { done: devices.data.devices.length > 0, text: 'Connect your till or a waiter phone', to: '/settings' },
-  ];
-  const left = steps.filter((s) => !s.done).length;
+  ].filter((step) => !step.done);
+  // Without GST there is no rate to enter, so that step alone must not stay here forever.
+  if (steps.every((step) => step.optional)) return null;
   return (
-    <section className="grid max-w-2xl gap-3">
-      <h2 className="text-lg font-semibold">{left ? `${left} steps to get ready` : 'You are ready'}</h2>
+    <section className="mb-8 grid max-w-2xl gap-3">
+      <h2 className="text-lg font-semibold">
+        {steps.length === 1 ? 'One step left to get ready' : `${steps.length} steps left to get ready`}
+      </h2>
       <ol className="divide-y divide-line border-y border-line bg-white">
         {steps.map((step) => (
           <li key={step.text}>
             <Link to={step.to} className="flex min-h-14 items-center justify-between gap-4 px-4 hover:bg-brand-soft">
-              <span className={step.done ? 'text-quiet' : 'font-medium'}>{step.text}</span>
-              <span className={step.done ? 'text-brand' : 'text-quiet'}>{step.done ? 'Done' : 'To do'}</span>
+              {step.text}
             </Link>
           </li>
         ))}
@@ -55,6 +72,28 @@ const ACTIONS: Record<string, string> = {
   'branch.changed': 'changed the branch details',
   'tax_registration.changed': 'changed the GST details',
   'subscription.changed': 'changed the plan',
+  'tax.added': 'added a tax',
+  'tax.changed': 'changed a tax',
+  'tax.rate_planned': 'planned a tax rate',
+  'tax.rate_withdrawn': 'withdrew a tax rate',
+  'station.added': 'added a kitchen station',
+  'station.changed': 'changed a kitchen station',
+  'station.removed': 'removed a kitchen station',
+  'category.added': 'added a menu category',
+  'category.changed': 'changed a menu category',
+  'category.removed': 'removed a menu category',
+  'dish.added': 'added a dish',
+  'dish.changed': 'changed a dish',
+  'dish.removed': 'removed a dish',
+  'dish.sold_out': 'marked a dish sold out',
+  'dish.available': 'made a dish available again',
+  'menu.imported': 'imported a menu',
+  'choice.added': 'added a choice',
+  'choice.changed': 'changed a choice',
+  'choice.removed': 'removed a choice',
+  'tables.added': 'added tables',
+  'table.changed': 'changed a table',
+  'table.removed': 'removed a table',
   'staff.added': 'added a person',
   'staff.changed': 'changed a person',
   'staff.pin_changed': 'changed a PIN',
@@ -90,6 +129,7 @@ export function HistoryPage() {
               <div>
                 <strong>{entry.actor_name ?? ACTORS[entry.actor_type] ?? 'Someone'}</strong>{' '}
                 {ACTIONS[entry.action] ?? entry.action}
+                {subject(entry) && `: ${subject(entry)}`}
                 {entry.reason && `: ${entry.reason}`}
                 <Differences before={entry.before} after={entry.after} />
               </div>
@@ -105,11 +145,23 @@ export function HistoryPage() {
   );
 }
 
+/** Which dish, person or table. A change of the name itself shows the old one here. */
+function subject({ before, after }: AuditEntry) {
+  const { name, display_name, table } = { ...(after ?? {}), ...(before ?? {}) } as Record<string, unknown>;
+  return (name ?? display_name ?? table ?? '') as string;
+}
+const SUBJECT_KEYS = ['name', 'display_name', 'table'];
+
 function Differences({ before, after }: { before: unknown; after: unknown }) {
   const old = (before ?? {}) as Record<string, unknown>;
   const now = (after ?? {}) as Record<string, unknown>;
   const changed = [...new Set([...Object.keys(old), ...Object.keys(now)])].filter(
-    (key) => !/(^|_)ids?$/.test(key) && JSON.stringify(old[key]) !== JSON.stringify(now[key]),
+    (key) =>
+      !/(^|_)ids?$/.test(key) &&
+      JSON.stringify(old[key]) !== JSON.stringify(now[key]) &&
+      // Something new or removed: its name is in the sentence, and empty fields say nothing.
+      ((before && after) ||
+        !(SUBJECT_KEYS.includes(key) || [null, undefined, ''].includes((old[key] ?? now[key]) as null))),
   );
   if (!changed.length) return null;
   const show = (value: unknown) => (value === null || value === undefined || value === '' ? 'empty' : String(value));

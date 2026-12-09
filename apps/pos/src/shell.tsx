@@ -22,7 +22,9 @@ export function Shell() {
   useIdleLock(onDevice, leave);
 
   const links = [
-    { to: '/', label: 'Home', show: true },
+    { to: '/', label: can('tables.operate') ? 'Floor' : 'Sold out', show: true },
+    { to: '/menu', label: 'Menu', show: can('menu.manage') },
+    { to: '/sold-out', label: 'Sold out', show: can('menu.availability') && can('tables.operate') },
     { to: '/staff', label: 'Staff', show: can('staff.manage') },
     { to: '/history', label: 'History', show: can('reports.view') },
     { to: '/settings', label: 'Settings', show: true },
@@ -46,8 +48,8 @@ export function Shell() {
             <Link
               key={link.to}
               to={link.to}
-              activeOptions={{ exact: true }}
-              className="flex min-h-12 items-center border-b-4 border-transparent px-4 font-medium hover:text-brand md:border-b-0 md:border-l-4"
+              activeOptions={{ exact: link.to === '/' }}
+              className="flex min-h-12 items-center whitespace-nowrap border-b-4 border-transparent px-4 font-medium hover:text-brand md:border-b-0 md:border-l-4"
               activeProps={{ className: '!border-brand text-brand bg-brand-soft' }}
             >
               {link.label}
@@ -67,7 +69,7 @@ export function Shell() {
           {me.staff.role_name}
         </p>
       </header>
-      <main className="mx-auto w-full max-w-5xl px-4 py-6 md:px-8">
+      <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8">
         {can('subscription.manage') && <RenewalReminder />}
         <Outlet />
       </main>

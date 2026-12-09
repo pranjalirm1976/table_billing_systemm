@@ -1,23 +1,14 @@
 // The first day of a restaurant, in real browsers against the real login service.
 import { execFileSync, execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { type Browser, expect, type Page, test } from '@playwright/test';
-import { codeFor, totp } from '../apps/api/test/person.ts';
+import { expect, test } from '@playwright/test';
+import { totp } from '../apps/api/test/person.ts';
+import { finishSignUp, open, PASSWORD, PHONE, POS, picture, startSignUp } from './helpers.ts';
 
-const POS = 'http://localhost:5173';
 const ADMIN = 'http://localhost:5174';
-const PASSWORD = 'correct horse battery';
 const localSecretKey = (): string =>
   JSON.parse(execSync('npx supabase status -o json', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
     .SECRET_KEY;
-
-const open = async (browser: Browser, url: string, viewport = { width: 1280, height: 800 }) => {
-  const page = await (await browser.newContext({ viewport })).newPage();
-  await page.goto(url);
-  return page;
-};
-const picture = (page: Page, name: string) =>
-  page.screenshot({ path: `test-results/screens/${name}.png`, fullPage: true });
 
 test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ browser }) => {
   const run = randomUUID().slice(0, 8);
@@ -27,22 +18,13 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   const owner = await open(browser, POS);
   await expect(owner.getByRole('heading', { name: 'Log in' })).toBeVisible();
   await picture(owner, '01-login');
-  await owner.getByRole('button', { name: 'Create an account' }).click();
-  await owner.getByLabel('Restaurant name').fill(restaurant);
-  await owner.getByLabel('State').selectOption({ label: 'Karnataka' });
-  await owner.getByLabel('Your name').fill('Asha Rao');
-  await owner.getByLabel('Email').fill(email);
+  await startSignUp(owner, restaurant, email);
   await owner.getByLabel('Password').fill('short');
   await owner.getByRole('button', { name: 'Continue' }).click();
   await expect(owner.getByLabel('Password')).toHaveAttribute('aria-invalid', 'true');
   await picture(owner, '02-signup-error');
-  await owner.getByLabel('Password').fill(PASSWORD);
-  await owner.getByRole('button', { name: 'Continue' }).click();
-  await owner.getByLabel('Code').fill(await codeFor(email));
-  await owner.getByRole('button', { name: 'Confirm' }).click();
-
-  await expect(owner.getByRole('heading', { name: 'Hello Asha Rao' })).toBeVisible();
-  await expect(owner.getByText('Live', { exact: true })).toBeVisible();
+  await finishSignUp(owner, email);
+  await expect(owner.getByText('7 steps left to get ready')).toBeVisible();
   await picture(owner, '03-home');
 
   await owner.getByRole('link', { name: 'Staff', exact: true }).click();
@@ -63,7 +45,7 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   const code = (await dialog.locator('.text-4xl').textContent()) ?? '';
   await picture(owner, '06-device-code');
 
-  const phone = await open(browser, POS, { width: 390, height: 844 });
+  const phone = await open(browser, POS, PHONE);
   await phone.getByRole('button', { name: 'Connect this device with a code' }).click();
   await phone.getByLabel('Code').fill(code);
   await picture(phone, '07-phone-connect');
@@ -79,7 +61,7 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   await picture(phone, '08-phone-wrong-pin');
   for (const digit of '4826') await phone.getByRole('button', { name: digit, exact: true }).click();
   await phone.getByRole('button', { name: 'Enter', exact: true }).click();
-  await expect(phone.getByRole('heading', { name: 'Hello Ravi' })).toBeVisible();
+  await expect(phone.getByRole('heading', { name: 'Floor' })).toBeVisible();
   await expect(phone.getByRole('link', { name: 'Staff', exact: true })).toHaveCount(0);
   await expect(phone.getByText('Live', { exact: true })).toBeVisible();
   await picture(phone, '09-phone-home');
@@ -118,7 +100,7 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   await owner.getByRole('button', { name: 'Remove Waiter phone 1' }).click();
   await dialog.getByRole('button', { name: 'Remove Waiter phone 1' }).click();
   await expect(phone.getByRole('heading', { name: 'Log in' })).toBeVisible();
-  await owner.setViewportSize({ width: 390, height: 844 });
+  await owner.setViewportSize(PHONE);
   await picture(owner, '12-settings-phone');
 
   // Super Admin

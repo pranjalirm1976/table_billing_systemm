@@ -1,9 +1,9 @@
-import type { Branch, Device, TaxRegistration } from '@pos/contracts';
-import { STATES } from '@pos/contracts';
+import type { Branch, Device } from '@pos/contracts';
 import { api, Button, Dialog, Field, Form, formatDate, Notice, Section, Select, TwoStepSetup } from '@pos/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useCan, useMe } from './session.ts';
+import { SettingsTabs } from './settings-tabs.tsx';
 import { Loading, PageTitle } from './shell.tsx';
 
 export function SettingsPage() {
@@ -12,10 +12,10 @@ export function SettingsPage() {
   return (
     <>
       <PageTitle title="Settings" />
+      <SettingsTabs />
       {can('settings.manage') && (
         <>
           <Business />
-          <Gst />
           <Devices />
         </>
       )}
@@ -26,7 +26,7 @@ export function SettingsPage() {
   );
 }
 
-function useSaved() {
+export function useSaved() {
   const [saved, setSaved] = useState(false);
   useEffect(() => {
     if (!saved) return;
@@ -84,76 +84,6 @@ function Business() {
         />
       </Form>
     </Section>
-  );
-}
-
-function Gst() {
-  const query = useQuery({
-    queryKey: ['tax-registrations'],
-    queryFn: () => api.get<{ tax_registrations: TaxRegistration[] }>('/tax-registrations'),
-  });
-  const registration = query.data?.tax_registrations[0];
-  return (
-    <Section title="GST" intro="Decides which document your guests receive. Ask your accountant if you are unsure.">
-      {registration ? (
-        <GstForm key={JSON.stringify(registration)} registration={registration} />
-      ) : (
-        <Loading query={query} />
-      )}
-    </Section>
-  );
-}
-
-function GstForm({ registration }: { registration: TaxRegistration }) {
-  const client = useQueryClient();
-  const { mark, note } = useSaved();
-  const [scheme, setScheme] = useState(registration.scheme);
-  return (
-    <Form
-      submit="Save GST details"
-      secondary={note}
-      onSubmit={async (values) => {
-        await api.put(`/tax-registrations/${registration.id}`, { gstin: null, ...values });
-        mark();
-        await client.invalidateQueries({ queryKey: ['tax-registrations'] });
-      }}
-    >
-      <Select
-        label="Registration"
-        name="scheme"
-        value={scheme}
-        onChange={(event) => setScheme(event.target.value as TaxRegistration['scheme'])}
-        hint={
-          {
-            regular: 'Bills are tax invoices and show GST.',
-            composition: 'Bills are bills of supply. No GST is charged to guests.',
-            unregistered: 'Bills are simple receipts. No GST is charged to guests.',
-          }[scheme]
-        }
-      >
-        <option value="unregistered">Not registered</option>
-        <option value="regular">Regular</option>
-        <option value="composition">Composition scheme</option>
-      </Select>
-      {scheme !== 'unregistered' && (
-        <Field
-          label="GSTIN"
-          name="gstin"
-          defaultValue={registration.gstin ?? ''}
-          autoCapitalize="characters"
-          autoComplete="off"
-          maxLength={15}
-        />
-      )}
-      <Field label="Legal name" name="legal_name" defaultValue={registration.legal_name} />
-      <Select label="State" name="state_code" defaultValue={registration.state_code}>
-        {Object.entries(STATES).map(([code, name]) => (
-          <option key={code} value={code}>
-            {name}
-          </option>
-        ))}
-      </Select>
-    </Form>
   );
 }
 

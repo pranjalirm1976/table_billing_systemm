@@ -95,7 +95,7 @@ export function taxRoutes(app: FastifyInstance, deps: Deps) {
     body: taxRateBody,
     handler: async ({ tx, auth, params, body, audit }) => {
       await lockGroups(tx, auth.restaurantId);
-      const { current, planned } = await loadGroup(tx, params.id);
+      const { name, current, planned } = await loadGroup(tx, params.id);
       if (planned) {
         throw new AppError(409, 'RATE_PLANNED', `${describe(planned)} is already planned. Withdraw it first.`);
       }
@@ -114,8 +114,8 @@ export function taxRoutes(app: FastifyInstance, deps: Deps) {
         action: 'tax.rate_planned',
         entity_type: 'tax_group',
         entity_id: params.id,
-        before: current && { rate: describe(current) },
-        after: { rate: describe(body) },
+        before: current && { name, rate: describe(current) },
+        after: { name, rate: describe(body) },
       });
       return { tax_group: await loadGroup(tx, params.id) };
     },
@@ -128,7 +128,7 @@ export function taxRoutes(app: FastifyInstance, deps: Deps) {
     params: idParams,
     handler: async ({ tx, auth, params, audit }) => {
       await lockGroups(tx, auth.restaurantId);
-      const { current, planned, can_withdraw } = await loadGroup(tx, params.id);
+      const { name, current, planned, can_withdraw } = await loadGroup(tx, params.id);
       const latest = planned ?? current;
       if (!latest || !can_withdraw) {
         throw new AppError(409, 'RATE_IN_USE', 'This rate is in use. Plan a new one instead.');
@@ -148,7 +148,7 @@ export function taxRoutes(app: FastifyInstance, deps: Deps) {
         action: 'tax.rate_withdrawn',
         entity_type: 'tax_group',
         entity_id: params.id,
-        before: { rate: describe(latest) },
+        before: { name, rate: describe(latest) },
       });
     },
   });
