@@ -1,0 +1,67 @@
+# Render blueprint: the API and the background worker, from the same Docker image.
+# Render has no region in India; Singapore is the closest to Supabase in Mumbai.
+# Secrets are entered in the Render dashboard (sync: false), never in this file.
+services:
+  - type: web
+    name: restaurant-pos-api
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - fromGroup: restaurant-pos
+      - key: PORT
+        value: 4000
+      # Vercel's proxy, then Render's own.
+      - key: TRUSTED_PROXIES
+        value: 2
+  - type: worker
+    name: restaurant-pos-worker
+    runtime: docker
+    region: singapore
+    plan: starter
+    dockerfilePath: apps/api/Dockerfile
+    dockerContext: .
+    dockerCommand: node apps/api/src/worker.ts
+    autoDeploy: true
+    envVars:
+      - fromGroup: restaurant-pos
+
+envVarGroups:
+  - name: restaurant-pos
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: WEB_ORIGINS
+        sync: false
+      - key: GUEST_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: PLATFORM_DATABASE_URL
+        sync: false
+      - key: WORKER_DATABASE_URL
+        sync: false
+      - key: LISTEN_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: IMAGE_S3_URL
+        sync: false
+      - key: IMAGE_S3_REGION
+        sync: false
+      - key: IMAGE_S3_KEY_ID
+        sync: false
+      - key: IMAGE_S3_SECRET
+        sync: false
+      - key: IMAGE_PUBLIC_URL
+        sync: false
+      - key: PIN_PEPPER
+        sync: false
+      - key: PAYMENT_SECRETS_KEY
+        sync: false

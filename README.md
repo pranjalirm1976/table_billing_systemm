@@ -85,7 +85,7 @@ Two-step login is set up at the first visit.
 | `npm run db:drill` | Backs up the database, restores it into a new database, checks every table's rows, removes the copy. Times each step. Never changes the source |
 | `npm run test:random -- 1000 6` | The randomised test: waiters, tills and phones order, move, join, bill, pay, give dishes back and lose their connection at random, and guests pay the test gateway late, twice or wrongly. Every screen must then show what the database holds, every paisa the gateway took must be recorded once, and no bill may be paid or credited beyond its total. `CODES=1` also counts the refusals by code. 1,000 seeds, 6 at a time. `SEED=n` starts elsewhere; `-- 10,42` repeats exactly those seeds; `DEBUG=1` prints the screens of a failure (slower, so it can cause failures of its own). Uses the test database: run nothing else on it meanwhile |
 
-Deploying, restoring and what to do when something breaks: [docs/operations/runbooks.md](docs/operations/runbooks.md).
+Putting it online (Supabase, Render, Vercel): [docs/operations/deploy.md](docs/operations/deploy.md). Deploying, restoring and what to do when something breaks: [docs/operations/runbooks.md](docs/operations/runbooks.md).
 
 ## Where things are
 
