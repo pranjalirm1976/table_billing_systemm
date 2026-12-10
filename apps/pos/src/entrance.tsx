@@ -1,5 +1,6 @@
 // Everything before someone is signed in.
-import { type DeviceHome, STATES } from '@pos/contracts';
+import type { DeviceHome } from '@pos/contracts';
+import { STATES } from '@pos/contracts/values';
 import { api, Button, Entrance, Field, Form, type FormValues, Notice, RequestError, Select } from '@pos/ui';
 import { useEffect, useState } from 'react';
 import { useAlarm } from './alarm.ts';

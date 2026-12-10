@@ -136,7 +136,9 @@ export class Client {
       ? undefined
       : String(response.headers['content-type'] ?? '').includes('json')
         ? response.json()
-        : response.body; // a spreadsheet or another file, as text
+        : String(response.headers['content-type']).includes('zip')
+          ? response.rawPayload // an archive, as bytes
+          : response.body; // a spreadsheet or another file, as text
     return { status: response.statusCode, body: json, code: json?.error?.code as string | undefined };
   }
   get = (path: string) => this.send('GET', path);

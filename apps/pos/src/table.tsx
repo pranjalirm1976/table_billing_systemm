@@ -2,7 +2,7 @@
 // dishes and then the review; on a till both sit side by side. docs/architecture/06, 6.2.
 
 import type { Dish, Floor, FloorTable, Menu, ModifierGroup, StaffOrder } from '@pos/contracts';
-import { isAvailable } from '@pos/contracts';
+import { isAvailable } from '@pos/contracts/values';
 import {
   api,
   Button,
@@ -299,12 +299,15 @@ function DishButton({ dish, count, onAdd, index }: { dish: Dish; count: number; 
       type="button"
       disabled={!available}
       onClick={onAdd}
-      aria-label={`${dish.name}${count ? `, ${count} added` : ''}${available ? '' : ', sold out'}`}
-      className={`flex min-h-20 w-full flex-col justify-between gap-2 rounded-base border p-3 text-left disabled:bg-surface disabled:text-quiet ${
+      className={`relative flex min-h-20 w-full flex-col justify-between gap-2 rounded-base border p-3 text-left disabled:bg-surface disabled:text-quiet ${
         count ? 'border-brand bg-brand-soft' : 'border-line bg-white'
       }`}
     >
-      <span className="flex items-start gap-2 leading-snug font-medium">
+      {/* Said and clicked by voice by this name; the tile below is the same, drawn. */}
+      <span className="sr-only">
+        {`${dish.name}${count ? `, ${count} added` : ''}${available ? `, ${formatRupees(lowest)}` : ', sold out'}`}
+      </span>
+      <span aria-hidden="true" className="flex items-start gap-2 leading-snug font-medium">
         <span className="flex h-[1.375em] items-center">
           <FoodMark type={dish.food_type} />
         </span>
@@ -315,7 +318,7 @@ function DishButton({ dish, count, onAdd, index }: { dish: Dish; count: number; 
           </span>
         )}
       </span>
-      <span className="flex items-end justify-between gap-2 text-sm">
+      <span aria-hidden="true" className="flex items-end justify-between gap-2 text-sm">
         <span className="tabular-nums">
           {available
             ? `${choices && prices.some((p) => p !== lowest) ? 'from ' : ''}${formatRupees(lowest)}`

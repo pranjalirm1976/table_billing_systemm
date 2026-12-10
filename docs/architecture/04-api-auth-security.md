@@ -68,6 +68,8 @@ Errors always look like this, and the interface acts on `code`, never on the mes
 | PUT | `/staff/{id}/pin` | Own PIN, or `staff.manage` |
 | GET, PUT | `/roles/{id}/permissions` | `staff.manage` |
 | GET | `/audit-logs` | `reports.view` |
+| GET · PUT | `/setup?branch_id=` · `/setup` | `settings.manage`; the setup checklist, each step worked out from the data (menu, tables, staff with a PIN, a device, UPI, first order and bill). PUT stores only what the data cannot show: "no GST", "backup internet", "stop showing the reminder" |
+| GET | `/export` | `settings.manage`, owner only in practice; a ZIP of one UTF-8 CSV per table of the restaurant with a README. PIN hashes, tokens and encrypted keys are left out; cells that start like a formula are quoted. Audited as `data.exported` |
 
 ### Menu
 

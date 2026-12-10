@@ -13,27 +13,16 @@ import {
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BillsPage } from './bills.tsx';
-import { DashboardPage } from './dashboard.tsx';
 import { PinScreen, SignedOut } from './entrance.tsx';
 import { HistoryPage, HomePage } from './home.tsx';
 import { KitchenPage } from './kitchen.tsx';
 import { MenuPage } from './menu.tsx';
 import { keepScreens, restoreScreens, startOffline } from './offline.ts';
 import { OrdersPage } from './orders.tsx';
-import { PrinterSettings } from './printers.tsx';
-import { ReportsPage } from './reports.tsx';
 import { finishLeaving, MeContext } from './session.ts';
-import { SettingsPage } from './settings.tsx';
-import { KitchenSettings } from './settings-kitchen.tsx';
-import { PaymentSettings } from './settings-payments.tsx';
-import { HelpSettings, PlanSettings } from './settings-plan.tsx';
-import { QrSettings } from './settings-qr.tsx';
-import { TableSettings } from './settings-tables.tsx';
-import { TaxSettings } from './settings-tax.tsx';
 import { Loading, Shell } from './shell.tsx';
 import { ShiftPage } from './shift.tsx';
 import { SoldOutPage } from './sold-out.tsx';
-import { StaffPage } from './staff.tsx';
 import { TablePage } from './table.tsx';
 
 const isSignedOut = (error: unknown) => error instanceof RequestError && error.status === 401;
@@ -53,6 +42,25 @@ const client: QueryClient = new QueryClient({
 });
 
 const root = createRootRoute({ component: Shell });
+// Back-office pages load when first opened, so the till starts fast. The service pages
+// (floor, table, orders, kitchen, cash) stay in the first download and so work offline.
+const BACK = {
+  DashboardPage: () => import('./dashboard.tsx'),
+  ReportsPage: () => import('./reports.tsx'),
+  StaffPage: () => import('./staff.tsx'),
+  SettingsPage: () => import('./settings.tsx'),
+  KitchenSettings: () => import('./settings-kitchen.tsx'),
+  PaymentSettings: () => import('./settings-payments.tsx'),
+  PlanSettings: () => import('./settings-plan.tsx'),
+  QrSettings: () => import('./settings-qr.tsx'),
+  TableSettings: () => import('./settings-tables.tsx'),
+  TaxSettings: () => import('./settings-tax.tsx'),
+  PrinterSettings: () => import('./printers.tsx'),
+  HelpPage: () => import('./help.tsx'),
+  SetupPage: () => import('./setup.tsx'),
+} as const;
+const back = (name: keyof typeof BACK) =>
+  lazyRouteComponent(BACK[name] as () => Promise<Record<string, RouteComponent>>, name);
 const page = (path: string, component: RouteComponent) => createRoute({ getParentRoute: () => root, path, component });
 const router = createRouter({
   routeTree: root.addChildren([
@@ -67,21 +75,22 @@ const router = createRouter({
       lazyRouteComponent(() => import('./menu-import.tsx'), 'ImportPage'),
     ),
     page('/sold-out', SoldOutPage),
-    page('/settings/tables', TableSettings),
-    page('/settings/qr', QrSettings),
-    page('/settings/taxes', TaxSettings),
-    page('/settings/kitchen', KitchenSettings),
-    page('/settings/printers', PrinterSettings),
-    page('/settings/payments', PaymentSettings),
-    page('/settings/plan', PlanSettings),
-    page('/settings/help', HelpSettings),
-    page('/staff', StaffPage),
+    page('/settings/tables', back('TableSettings')),
+    page('/settings/qr', back('QrSettings')),
+    page('/settings/taxes', back('TaxSettings')),
+    page('/settings/kitchen', back('KitchenSettings')),
+    page('/settings/printers', back('PrinterSettings')),
+    page('/settings/payments', back('PaymentSettings')),
+    page('/settings/plan', back('PlanSettings')),
+    page('/help', back('HelpPage')),
+    page('/setup', back('SetupPage')),
+    page('/staff', back('StaffPage')),
     page('/history', HistoryPage),
-    page('/dashboard', DashboardPage),
-    page('/reports', ReportsPage),
+    page('/dashboard', back('DashboardPage')),
+    page('/reports', back('ReportsPage')),
     page('/shift', ShiftPage),
     page('/bills', BillsPage),
-    page('/settings', SettingsPage),
+    page('/settings', back('SettingsPage')),
   ]),
   defaultNotFoundComponent: () => <p>This page does not exist.</p>,
 });

@@ -65,6 +65,7 @@ export function Shell() {
     { to: '/reports', label: 'Reports', show: can('reports.view') },
     { to: '/history', label: 'History', show: can('reports.view') },
     { to: '/settings', label: 'Settings', show: true },
+    { to: '/help', label: 'Help', show: true },
   ].filter((l) => l.show);
 
   if (fullScreen) {
@@ -87,7 +88,7 @@ export function Shell() {
             {live ? 'Live' : 'Reconnecting'}
           </p>
         </div>
-        <nav className="flex overflow-x-auto border-y border-line md:flex-col md:border-0">
+        <nav aria-label="Main" className="flex overflow-x-auto border-y border-line md:flex-col md:border-0">
           {links.map((link) => (
             <Link
               key={link.to}

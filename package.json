@@ -14,6 +14,7 @@
     "infra:down": "supabase stop",
     "db:migrate": "node --env-file=.env database/migrate.ts",
     "db:reset": "node --env-file=.env database/reset.ts",
+    "db:drill": "node --env-file=.env database/restore-drill.ts",
     "db:types": "kysely-codegen --dialect postgres --env-file .env --url \"env(MIGRATION_DATABASE_URL)\" --default-schema app --include-pattern \"app.*\" --date-parser string --out-file apps/api/src/db/types.ts",
     "admin:create": "node --env-file=.env database/create-platform-admin.ts",
     "dev:api": "node --env-file=.env --watch apps/api/src/server.ts",
@@ -31,6 +32,7 @@
     "build": "npm run build -w apps/pos && npm run build -w apps/admin && npm run build -w apps/guest"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@biomejs/biome": "^2.6.10",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",

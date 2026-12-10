@@ -138,24 +138,30 @@ function Tile({
   ) : (
     <span className={table.status === 'available' ? '' : 'font-semibold'}>{STATUS[table.status]}</span>
   );
+  // Said in this order by screen readers; the tile below is the same, drawn.
+  const name = [
+    `Table ${table.label}`,
+    withTable ? `with table ${withTable}` : STATUS[table.status],
+    guestsText(table.session?.guest_count),
+    call,
+    unsent ? 'dishes not sent' : '',
+    // Everything the tile shows, so the name alone tells it all.
+    table.status === 'available' && !call && !unsent ? `${table.seats} seats` : '',
+    table.session && !withTable ? `open ${elapsed(table.session.opened_at, now)}` : '',
+    total && !call ? formatRupees(total) : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <button
       type="button"
       onClick={onOpen}
-      aria-label={[
-        `Table ${table.label}`,
-        withTable ? `with table ${withTable}` : STATUS[table.status],
-        guestsText(table.session?.guest_count),
-        call,
-        unsent ? 'dishes not sent' : '',
-      ]
-        .filter(Boolean)
-        .join(', ')}
-      className={`flex min-h-24 w-full flex-col justify-between rounded-base border p-3 sm:min-h-28 text-left ${
+      className={`relative flex min-h-24 w-full flex-col justify-between rounded-base border p-3 sm:min-h-28 text-left ${
         call || unsent ? LOOK.billing : LOOK[table.status]
       } ${table.waiting && !withTable ? 'rounded-b-none' : ''}`}
     >
-      <span className="flex items-start justify-between gap-2">
+      <span className="sr-only">{name}</span>
+      <span aria-hidden="true" className="flex items-start justify-between gap-2">
         <span
           className={`text-3xl leading-none font-semibold ${table.status === 'available' && !unsent ? 'text-ink' : ''}`}
         >
@@ -163,7 +169,7 @@ function Tile({
         </span>
         {table.session && !withTable && <span className="tabular-nums">{elapsed(table.session.opened_at, now)}</span>}
       </span>
-      <span className="flex items-end justify-between gap-2">
+      <span aria-hidden="true" className="flex items-end justify-between gap-2">
         {bottomLeft}
         {table.status === 'available' && !call && !unsent && <span className="text-sm">{table.seats} seats</span>}
         {Boolean(total) && !call && <span className="tabular-nums">{formatRupees(total ?? 0)}</span>}

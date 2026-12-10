@@ -269,6 +269,25 @@ State on 10 December 2026:
 | **Testing** | Load at 3 times the expected peak; outside security test; timed restore; failure drills |
 | **Done when** | One restaurant runs 14 days as its only system with no lost order and no wrong bill, two more are onboarded by someone other than you, and one pays |
 
+State on 10 December 2026:
+
+| Part | State |
+|---|---|
+| Onboarding checklist | Done: twelve steps on a Setup page, each worked out from the data rather than ticked by hand, apart from "no GST" and "backup internet". The next four on the home screen. Super Admin sees the same progress on each profile |
+| Help pages | Done: guides for each role in the app's main menu, with questions to support. **Open:** the guides are short; write more from the pilot's real questions |
+| Demo mode | Done as sample data: twelve dishes and six tables marked "Sample", added and removed in one tap. A separate demo restaurant was not needed |
+| Data export | Done: Settings, Your data; a ZIP with a spreadsheet per table, secrets left out, audited, tested that no other restaurant's rows appear |
+| Index tuning from real queries | **Open.** Needs weeks of real use; Supabase "Query performance" then shows the slow ones. Under the load test every request stayed fast without new indexes |
+| Load fixes | None needed yet. `npm run test:load -- 3`: three restaurants of 200 guests ordered 2,400 times at 20.6 orders a second, with lost answers resent, none lost or doubled; 99% of orders answered in 0.3 s. That is 3 times the peak of about 300 busy branches ([02 §2.6](02-system-architecture.md)), on one laptop. **Open:** 12,000 open connections, which needs a deployed server and a load tool on another machine |
+| Alerts | Written as a list in the [runbooks](../operations/runbooks.md). **Open:** they need the hosting and the alert service chosen |
+| Runbooks | Done: [deploy, roll back, restore, incidents, failure drills](../operations/runbooks.md) |
+| Timed restore | Done: `npm run db:drill`, 9.2 s for the development database (69 tables, 29,601 rows), every table checked |
+| Speed | The till's script from 673 KB to 522 KB; back-office pages load when first opened |
+| Accessibility | Done: an axe check (WCAG 2.1 A and AA) of 15 screens in the browser tests: floor, seating a table, menu, staff, bills, dashboard, reports, settings, setup, help and the Super Admin login; table tiles and dish buttons now say their whole state to a screen reader |
+| Hindi review by a native speaker | **Open.** Needs a person |
+| Outside security test | **Open.** Needs a company and a deployed copy |
+| 14 days as the only system, two onboarded by others, one paying | **Open.** Needs the pilot restaurant |
+
 ### Phase 9: Advanced (by demand)
 
 | Order | Feature | Reason for the position |
