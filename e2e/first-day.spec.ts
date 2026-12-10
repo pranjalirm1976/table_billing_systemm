@@ -11,6 +11,8 @@ const localSecretKey = (): string =>
     .SECRET_KEY;
 
 test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ browser }) => {
+  // Sign-up, two-step login and support both ways: the longest walk through the app.
+  test.setTimeout(240_000);
   const run = randomUUID().slice(0, 8);
   const restaurant = `Udupi ${run}`;
   const email = `owner-${run}@example.test`;
@@ -102,6 +104,22 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   await expect(phone.getByRole('heading', { name: 'Log in' })).toBeVisible();
   await owner.setViewportSize(PHONE);
   await picture(owner, '12-settings-phone');
+  await owner.setViewportSize({ width: 1280, height: 800 });
+
+  // The owner asks support, and lets them look for two hours.
+  await owner.getByRole('link', { name: 'Help', exact: true }).click();
+  await owner.getByRole('button', { name: 'Ask a question' }).click();
+  await owner.getByLabel('Subject').fill('Bill printer is blank');
+  await owner.getByLabel('What happened').fill('It feeds paper but prints nothing.');
+  await owner.getByRole('button', { name: 'Send question' }).click();
+  await expect(owner.getByRole('dialog').getByText('It feeds paper but prints nothing.')).toBeVisible();
+  await owner.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await owner.getByLabel('Why').fill('The printer question');
+  await owner.getByRole('button', { name: 'Let support look' }).click();
+  await expect(owner.getByText(/Support can look until/)).toBeVisible();
+  await owner.getByRole('link', { name: 'Plan', exact: true }).click();
+  await expect(owner.getByText(/^Free trial until/)).toBeVisible();
+  await picture(owner, '12b-plan');
 
   // Super Admin
   const adminEmail = `admin-${run}@example.test`;
@@ -123,14 +141,34 @@ test('an owner signs up, connects a phone, and a waiter uses a PIN', async ({ br
   await admin.getByLabel('Password').fill(PASSWORD);
   await admin.getByLabel('6 digits from your authenticator app').fill(totp(secret));
   await admin.getByRole('button', { name: 'Log in' }).click();
+  // Today: the question waits, and the new restaurant has not billed yet.
+  await admin.getByRole('button', { name: new RegExp(`Bill printer is blank.*${restaurant} Grand`) }).click();
+  await picture(admin, '14-admin-today');
+  await admin.getByLabel('Answer').fill('Please check that the paper is not in upside down.');
+  await admin.getByRole('button', { name: 'Send answer' }).click();
+  await expect(admin.getByRole('dialog').getByText(/upside down/)).toBeVisible();
+  await admin.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+
+  await owner.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Help' }).click();
+  await owner.reload();
+  await expect(owner.getByText('Support answered')).toBeVisible();
+
+  await admin.getByRole('link', { name: 'Restaurants', exact: true }).click();
   await admin.getByRole('searchbox').fill(run);
-  await admin.getByRole('button', { name: `Manage ${restaurant} Grand` }).click();
-  await picture(admin, '14-admin-manage');
+  await admin.getByRole('button', { name: `${restaurant} Grand` }).click();
+  await expect(admin.getByText(`owner-${run}@example.test`)).toBeVisible();
+  await admin.getByRole('button', { name: 'Look now' }).click();
+  await expect(admin.getByRole('dialog').getByText('support.access_given')).toBeVisible();
+  await admin.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await picture(admin, '15-admin-profile');
+  await admin.getByRole('button', { name: 'Change plan or status' }).click();
   const manage = admin.getByRole('dialog');
   await manage.getByLabel('Reason').last().fill('Test of suspension');
   await manage.getByRole('button', { name: /^Suspend/ }).click();
   await expect(admin.getByText('Suspended')).toBeVisible();
-  await picture(admin, '15-admin-list');
+  await admin.getByRole('link', { name: 'Audit', exact: true }).click();
+  await expect(admin.getByRole('row', { name: new RegExp(`${restaurant} Grand.*Suspended`) })).toBeVisible();
+  await picture(admin, '16-admin-audit');
 
   await owner.reload();
   await expect(owner.getByRole('heading', { name: 'Log in' })).toBeVisible();

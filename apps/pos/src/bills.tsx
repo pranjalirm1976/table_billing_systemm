@@ -7,11 +7,9 @@ import { api, Button, Dialog, Field, Form, formatClock, formatRupees, RequestErr
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ApproverFields, BillDetails, DOC_NAMES, METHOD_NAMES, PaymentState, ShareDialog } from './billing.tsx';
-import { useBranchId, useRefresh } from './data.ts';
+import { useBranchId, useBusinessDate, useRefresh } from './data.ts';
 import { useCan } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
-
-const today = () => new Date().toLocaleDateString('en-CA');
 
 function status(bill: Bill): { text: string; tone: string } {
   if (bill.status === 'void') return { text: 'Void', tone: 'text-quiet line-through' };
@@ -23,7 +21,8 @@ function status(bill: Bill): { text: string; tone: string } {
 
 export function BillsPage() {
   const branchId = useBranchId();
-  const [date, setDate] = useState(today());
+  const today = useBusinessDate(); // after midnight it is still yesterday's business day
+  const [date, setDate] = useState(today);
   const [number, setNumber] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const search = number.trim();
@@ -56,8 +55,8 @@ export function BillsPage() {
               type="date"
               aria-label="Day"
               value={date}
-              max={today()}
-              onChange={(event) => setDate(event.target.value || today())}
+              max={today}
+              onChange={(event) => setDate(event.target.value || today)}
               className="min-h-12 rounded-base border border-line bg-white px-3"
             />
           </div>

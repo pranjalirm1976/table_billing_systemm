@@ -7,6 +7,7 @@ import type { z } from 'zod';
 import { type Tx, withResolvedTenant } from '../db/index.ts';
 import { type AuditInput, writeAudit } from '../modules/audit/index.ts';
 import { emitEvent } from '../modules/events/index.ts';
+import { type PlanFeature, requireFeature } from '../modules/tenancy/index.ts';
 import type { Deps } from './context.ts';
 import { COOKIES } from './cookies.ts';
 import { AppError, notSignedIn } from './errors.ts';
@@ -70,6 +71,8 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
     access: Permission | 'any_staff';
     /** The body may carry an `approval`: the PIN of someone with this permission. */
     approval?: Permission;
+    /** A paid feature the restaurant's plan must include. */
+    feature?: PlanFeature;
     handler: (ctx: StaffContext & Inputs<B, P, Q>) => Promise<unknown>;
   },
 ) {
@@ -82,6 +85,7 @@ export function staffRoute<B extends Schema = undefined, P extends Schema = unde
       const approverId = shape.approval ? await readApproval(deps, request, shape.access, shape.approval) : null;
       const result = await asStaff(deps, request, async (tx, auth) => {
         if (shape.access !== 'any_staff') requirePermission(auth, shape.access);
+        if (shape.feature) await requireFeature(tx, shape.feature);
         const inputs = readInputs(shape, request);
         const events: Parameters<Emit>[] = [];
 

@@ -209,6 +209,11 @@ test('a guest scans, orders over a bad connection and is served', async ({ brows
   await owner.getByRole('button', { name: 'UPI', exact: true }).click();
   await owner.getByRole('button', { name: /received by UPI$/ }).click();
   await expect(asha.getByRole('heading', { name: 'Thank you for your visit' })).toBeVisible({ timeout: 3000 });
+  await asha.getByLabel('5 stars, Excellent').check({ force: true }); // the star is the visible part
+  await asha.getByLabel('Anything to tell us? (optional)').fill('The paneer was lovely');
+  await picture(asha, '66b-guest-feedback');
+  await asha.getByRole('button', { name: 'Send rating' }).click();
+  await expect(asha.getByText('Thank you. Spice Garden reads every rating.')).toBeVisible();
   await owner.getByRole('link', { name: 'Floor', exact: true }).click();
   await expect(owner.getByText('0 parties, 0 of 6 tables')).toBeVisible();
 

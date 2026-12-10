@@ -41,6 +41,10 @@ RESTAURANT POS                         GUEST MENU                     SUPER ADMI
 
 The dashboard is *not* the home screen for staff. During service nobody needs a chart.
 
+**As built (Phase 7):** the owner still opens on the floor, because in a small restaurant the owner also runs it; the dashboard is the first item of the menu, called Today. It refreshes from the live events and every minute.
+
+**As built (Phase 7, Super Admin and plans):** Super Admin has Today, Restaurants (with a profile that also takes payments and plan changes), Support, Plans, Analytics and Audit; onboarding is the "Stuck in setup" list on Today and the setup steps on each profile, and subscriptions live in the profile. Team management stays a script (`database/create-platform-admin.ts`). In the restaurant app, Settings gained Plan (what the plan includes, payments, reminders sent) and Help (questions to support, and letting support look). What the plan lacks is hidden: the Kitchen menu item, the kitchen screen as a device type, the gateway, and reports beyond Sales and GST, which show a note instead.
+
 ## 6.2 Key screens
 
 ### Floor (the screen that is open 12 hours a day)

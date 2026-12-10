@@ -84,9 +84,9 @@ export async function createRestaurant(
   });
 }
 
-/** The current plan. While restricted, paid features are off and the device count stays. */
-export async function loadSubscription(tx: Tx): Promise<Me['subscription']> {
-  const row = await tx
+/** The current plan as bought, whether or not it has ended. */
+async function currentPlan(tx: Tx) {
+  return tx
     .selectFrom('subscriptions as s')
     .innerJoin('plans as p', 'p.id', 's.plan_id')
     .orderBy(sql`s.status = 'cancelled'`)
@@ -100,15 +100,46 @@ export async function loadSubscription(tx: Tx): Promise<Me['subscription']> {
         from app.plan_entitlements e where e.plan_id = p.id)`.as('entitlements'),
     ])
     .executeTakeFirstOrThrow();
+}
+
+/** The current plan. While restricted, paid features are off and the device count stays. */
+export async function loadSubscription(tx: Tx): Promise<Me['subscription']> {
+  const row = await currentPlan(tx);
   const off = row.status === 'restricted' || row.status === 'cancelled';
   return {
     status: row.status,
     plan_name: row.plan_name,
     current_period_end: new Date(row.current_period_end).toISOString(),
     entitlements: Object.fromEntries(
-      Object.entries(row.entitlements).map(([key, value]) => [key, off && typeof value === 'boolean' ? false : value]),
+      // Reports stay as the plan had them: a restaurant's records are never held back.
+      Object.entries(row.entitlements).map(([key, value]) => [
+        key,
+        off && typeof value === 'boolean' && key !== 'all_reports' ? false : value,
+      ]),
     ),
   };
+}
+
+export type PlanFeature = 'kitchen_display' | 'gateway_payments' | 'all_reports';
+const FEATURE_NAMES: Record<PlanFeature, string> = {
+  kitchen_display: 'The kitchen screen',
+  gateway_payments: 'UPI through a payment gateway',
+  all_reports: 'This report',
+};
+
+/** Paid features follow the plan; while the plan has ended they are off (loadSubscription). */
+export async function requireFeature(tx: Tx, feature: PlanFeature) {
+  const { status, entitlements } = await loadSubscription(tx);
+  if (entitlements[feature]) return;
+  const ended = status === 'restricted' || status === 'cancelled';
+  throw new AppError(
+    403,
+    ended ? 'PLAN_ENDED' : 'PLAN_FEATURE',
+    ended
+      ? `${FEATURE_NAMES[feature]} stopped when your plan ended. Renew it to use it again.`
+      : `${FEATURE_NAMES[feature]} is part of the Professional plan.`,
+    { feature },
+  );
 }
 
 /** An ended plan stops editing, never the service of the day. */

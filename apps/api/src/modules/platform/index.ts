@@ -11,17 +11,19 @@ import {
 } from '@pos/contracts';
 import type { FastifyInstance } from 'fastify';
 import { sql } from 'kysely';
-import type { Tx } from '../../db/index.ts';
 import type { Deps } from '../../http/context.ts';
 import { clearCookie, setCookie } from '../../http/cookies.ts';
 import { AppError, found } from '../../http/errors.ts';
 import { byEmail, platformRoute, publicRoute } from '../../http/routes.ts';
 import { newToken, sha256 } from '../../http/secrets.ts';
 import { writeAudit } from '../audit/index.ts';
+import { operationRoutes } from './operations.ts';
+import { latestPlans, loadRestaurant, restaurants, toRestaurant } from './restaurants.ts';
 
 const SESSION_HOURS = 8;
 
 export function platformRoutes(app: FastifyInstance, deps: Deps) {
+  operationRoutes(app, deps);
   publicRoute(app, {
     method: 'POST',
     url: '/platform/login',
@@ -101,6 +103,12 @@ export function platformRoutes(app: FastifyInstance, deps: Deps) {
         const pattern = `%${query.search.replace(/[\\%_]/g, '\\$&')}%`;
         rows = rows.where('r.name', 'ilike', pattern);
       }
+      if (query.filter === 'suspended') rows = rows.where('r.status', '=', 'suspended');
+      else if (query.filter === 'ending') {
+        rows = rows
+          .where('s.status', 'in', ['trialing', 'active'])
+          .where('s.current_period_end', '<=', sql<Date>`now() + interval '7 days'`);
+      } else if (query.filter) rows = rows.where('s.status', '=', query.filter);
       return { restaurants: (await rows.execute()).map(toRestaurant) };
     },
   });
@@ -184,42 +192,4 @@ export function platformRoutes(app: FastifyInstance, deps: Deps) {
       return { restaurant: after };
     },
   });
-}
-
-const latestPlans = (tx: Tx) =>
-  tx
-    .selectFrom('plans')
-    .distinctOn('key')
-    .orderBy('key')
-    .orderBy('version', 'desc')
-    .select(['id', 'key', 'name', 'monthly_paise', 'annual_paise']);
-
-const restaurants = (tx: Tx) =>
-  tx
-    .selectFrom('restaurants as r')
-    .leftJoin('subscriptions as s', (join) =>
-      join.onRef('s.restaurant_id', '=', 'r.id').on('s.status', '<>', 'cancelled'),
-    )
-    .leftJoin('plans as p', 'p.id', 's.plan_id')
-    .select([
-      'r.id',
-      'r.name',
-      'r.status',
-      'r.created_at',
-      'p.key as plan_key',
-      'p.name as plan_name',
-      's.status as subscription_status',
-      's.interval',
-      's.current_period_end',
-    ]);
-
-type Row = Awaited<ReturnType<ReturnType<typeof restaurants>['execute']>>[number];
-const toRestaurant = (row: Row): PlatformRestaurant => ({
-  ...row,
-  created_at: row.created_at.toISOString(),
-  current_period_end: row.current_period_end?.toISOString() ?? null,
-});
-
-async function loadRestaurant(tx: Tx, id: string): Promise<PlatformRestaurant> {
-  return toRestaurant(found(await restaurants(tx).where('r.id', '=', id).executeTakeFirst(), 'This restaurant'));
 }

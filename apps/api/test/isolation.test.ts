@@ -107,6 +107,23 @@ beforeAll(async () => {
     [id],
   );
   await db.query(`insert into app.platform_usage_daily (restaurant_id, usage_date) values ($1, current_date)`, [id]);
+  await db.query(`select app.build_day($1, current_date - 3)`, [b.branchId]);
+  await db.query(
+    `insert into app.feedback (restaurant_id, branch_id, table_session_id, guest_session_id, rating, comment)
+     select $1, $2, $3, id, 2, 'Secret complaint' from app.guest_sessions where restaurant_id = $1 limit 1`,
+    [id, b.branchId, inB.sessions],
+  );
+  inB.reports = 'sales';
+  inB['support/tickets'] = (
+    await ok(b.owner.post('/support/tickets', { subject: 'Secret ticket', body: 'Secret trouble' }))
+  ).ticket.id;
+  inB['support/access'] = (await ok(b.owner.get('/support/access'))).access[0].id;
+  await db.query(
+    `insert into app.reminders (restaurant_id, subscription_id, kind, period_end, to_email, subject, body)
+     select $1, id, 'expiry_7', current_period_end, 'b@example.test', 'Secret', 'Secret'
+     from app.subscriptions where restaurant_id = $1`,
+    [id],
+  );
   inB.shifts = (
     await db.query(
       `insert into app.cash_shifts (restaurant_id, branch_id, device_id, opened_by_staff_id, opening_float_paise)
@@ -297,6 +314,8 @@ describe('restaurant A against the data of B', () => {
       'POST /v1/bills/:id/payment-qr': { amount_paise: 100 },
       'POST /v1/shifts/:id/movements': { amount_paise: -100, reason: 'Taken over' },
       'POST /v1/shifts/:id/close': { counted_cash_paise: 0 },
+      'POST /v1/support/tickets/:id/messages': { body: 'Taken over' },
+      'PUT /v1/support/tickets/:id/status': { status: 'resolved' },
     };
     // A's own print agent, for the agent's endpoints.
     const agent = (await a.enrol('Agent', 'print_agent')).client;
@@ -312,7 +331,10 @@ describe('restaurant A against the data of B', () => {
         url
           .replace('/v1', '')
           .replace(':id', id)
-          .replace(':itemId', inB['menu/items'] ?? '') + (url.endsWith('/changes') ? '?after=0' : '');
+          .replace(':itemId', inB['menu/items'] ?? '')
+          .replace(':name', id) +
+        (url.endsWith('/changes') ? '?after=0' : '') +
+        (url.startsWith('/v1/reports/') ? `?branch_id=${b.branchId}&from=2026-01-01&to=2026-01-31` : '');
       const caller = url.startsWith('/v1/print-agent/') ? agent : a.owner;
       const response = await caller.send(method, path, bodies[`${method} ${url}`]);
       expect(response.status, `${method} ${url}`).toBe(404);

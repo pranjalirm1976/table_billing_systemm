@@ -178,3 +178,21 @@ export function useGateway() {
     staleTime: 5 * 60_000,
   });
 }
+
+/**
+ * The restaurant's business day, as the server counts it: it ends at the branch's day start
+ * (04:00 unless changed), not at midnight. Restaurants are in India, so the clock is IST.
+ */
+export function businessDate(dayStart: string, now = new Date()): string {
+  const [hours = 0, minutes = 0] = dayStart.split(':').map(Number);
+  const shifted = new Date(now.getTime() - (hours * 60 + minutes) * 60_000);
+  return shifted.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+export function useBusinessDate(): string {
+  return businessDate(useMe().branches[0]?.business_day_start ?? '04:00');
+}
+/** A date `days` later (or earlier) than `iso`, both YYYY-MM-DD. */
+export function addDays(iso: string, days: number): string {
+  const [y = 1970, m = 1, d = 1] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}

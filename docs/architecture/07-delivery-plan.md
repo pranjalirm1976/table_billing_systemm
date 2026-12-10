@@ -232,12 +232,30 @@ WhatsApp sharing starts as a link the cashier sends from the restaurant's own Wh
 | | |
 |---|---|
 | **Features** | Dashboard, all reports, GST summary, leakage report, export, feedback; full Super Admin, plan limits, reminders, support tickets |
-| **Database** | 0012 |
+| **Database** | 0012, 0013 |
 | **Backend** | Nightly summaries that can be rebuilt, plan checks, subscription jobs |
 | **Frontend** | Dashboard, reports, Super Admin |
 | **Depends on** | Phase 6, with real pilot data |
 | **Testing** | Every report equals a direct sum of bills; midnight and 31 March boundaries; expiry during service |
 | **Done when** | The pilot owner's own totals match the reports for 7 days |
+
+State on 10 December 2026:
+
+| Part | State |
+|---|---|
+| Reports | Done: sales, dishes, hours, tables, staff, payments with cash drawers, discounts, QR and waiter, GST, leakage, feedback. Any range of business days up to a year; a spreadsheet of each |
+| GST summary | Done: documents, tax by rate (B2B, B2C, less credit notes), HSN and SAC, every number issued with the voided ones, B2B invoices. By the date on the document. **Open:** the accountant's review, together with Phase 6 |
+| Leakage report | Done: voids (printed before or not), tables closed without payment, dishes taken back after cooking started, bills printed again, credit notes, drawers that did not match |
+| Dashboard | Done: today against the same weekday last week at the same time, the last 30 days, what needs attention, what sells, where money may leak, the latest payments |
+| Feedback | Done: stars and a comment on the guest's phone once the visit has closed |
+| Nightly summaries | Done, rebuilt hourly for the last 7 closed days; also the platform's usage per day |
+| Every report equals a direct sum of bills | Done: an evening with cash, UPI, a discount, a void, a credit note, a QR order, a dish taken back after cooking started and a table that left without paying; each report adds up to the same bills. Midnight and 31 March tested by moving bills to 23:30 and 01:30 |
+| Plan limits | Done: the kitchen screen, gateway UPI and the reports beyond Sales and GST need Professional. Refused by the API, hidden in the app. After a plan ends, those stop; billing, reports and data stay |
+| Reminders | Done: 7, 3 and 1 days before a plan ends, once each, to every owner; skipped once renewed; shown under Settings, Plan. **Open:** no mail service is chosen, so the worker writes them to the log, and Super Admin sees the unsent ones on Today |
+| Support tickets | Done both ways, with a time-limited look the owner allows (at most 24 hours), each look in the restaurant's history |
+| Super Admin | Done: Today (who to call), restaurants with filters and a profile (owner, setup steps, use, payments, questions), recording renewals, plan versions, support, analytics, its own audit |
+| Expiry during service | Done: a plan that ends mid-evening turns off paid features only at the next business day (Phase 1 test), and an ended plan never stops billing (this phase's test) |
+| The pilot owner's totals match for 7 days | **Open.** Needs the restaurant |
 
 ### Phase 8: Hardening and launch (4 weeks)
 

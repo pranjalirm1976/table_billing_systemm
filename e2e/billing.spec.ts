@@ -204,6 +204,28 @@ test('a cashier bills, takes cash, UPI and a discount, and the drawer matches', 
   await expect(till.getByRole('region', { name: 'Drawer closed' })).toContainText('₹1,819');
   await picture(till, '96-drawer-matches');
 
+  // ── The owner's evening: the dashboard, the reports and a spreadsheet tell the same day ──
+  await owner.getByRole('link', { name: 'Today', exact: true }).click();
+  const today = owner.getByRole('region', { name: /^Today,/ });
+  await expect(today.getByRole('paragraph').first()).toHaveText('₹1,411'); // 504 + 529 + 378
+  const leaking = owner.getByRole('region', { name: 'Where money may leak today' });
+  await expect(leaking.getByRole('definition').nth(1)).toHaveText('₹56');
+  await expect(leaking.getByRole('definition').nth(4)).toHaveText('₹63');
+  await picture(owner, '99-dashboard');
+  await owner.getByRole('link', { name: 'Reports', exact: true }).click();
+  const byDay = owner.getByRole('region', { name: 'By day' });
+  await expect(byDay.getByRole('row').last()).toContainText('₹1,411');
+  await expect(byDay.getByRole('row').last()).toContainText('₹1,348'); // less the credit note
+  await picture(owner, '100-report-sales');
+  await owner.getByRole('button', { name: 'Leakage' }).click();
+  await expect(owner.getByRole('region', { name: 'Credit notes' })).toContainText('Naan was burnt');
+  const download = owner.waitForEvent('download');
+  await owner.getByRole('link', { name: 'Download spreadsheet' }).click();
+  const file = await (await download).path();
+  const csv = (await import('node:fs')).readFileSync(file, 'utf8');
+  expect(csv).toContain('Naan was burnt');
+  await picture(owner, '101-report-leakage');
+
   expect(errors).toEqual([]);
 });
 

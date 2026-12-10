@@ -472,6 +472,8 @@ export const changesQuery = z.object({ after: z.coerce.number().int().min(0) });
 // ── Platform (Super Admin) ──────────────────────────────────────────────────
 export const platformRestaurantsQuery = z.object({
   search: z.string().trim().max(80).optional(),
+  /** ending: a trial or plan that ends within 7 days. */
+  filter: z.enum(['trialing', 'active', 'past_due', 'restricted', 'ending', 'suspended']).optional(),
 });
 export const platformStatusBody = z.object({
   status: z.enum(['active', 'suspended']),
@@ -1122,4 +1124,272 @@ export type CashShift = {
   closed_at: string | null;
   closed_by: string | null;
   closing_note: string | null;
+};
+
+// ── Reports, dashboard, feedback ──
+
+export const REPORTS = [
+  'sales',
+  'items',
+  'hours',
+  'tables',
+  'staff',
+  'payments',
+  'discounts',
+  'sources',
+  'gst',
+  'leakage',
+  'feedback',
+] as const;
+export type ReportName = (typeof REPORTS)[number];
+export const reportParams = z.object({ name: z.enum(REPORTS) });
+/** Business days, both included. At most a year and a day, so 1 April to 1 April fits. */
+export const reportQuery = z
+  .object({
+    branch_id: z.uuid(),
+    from: z.iso.date(),
+    to: z.iso.date(),
+    format: z.enum(['json', 'csv']).default('json'),
+  })
+  .refine((q) => q.from <= q.to, { message: 'The first day must come before the last', path: ['to'] })
+  .refine((q) => Date.parse(q.to) - Date.parse(q.from) <= 366 * 86_400_000, {
+    message: 'Choose at most a year',
+    path: ['from'],
+  });
+export type ReportCell = string | number | null;
+export type ReportColumn = {
+  key: string;
+  label: string;
+  /** paise: money; int: a count; date: YYYY-MM-DD; time: an ISO timestamp; percent: 0–100. */
+  kind: 'text' | 'int' | 'paise' | 'date' | 'time' | 'percent' | 'minutes' | 'rating';
+};
+export type ReportSection = {
+  title: string;
+  note?: string;
+  columns: ReportColumn[];
+  rows: Record<string, ReportCell>[];
+  /** The sum of the rows, where a sum means something. */
+  total?: Record<string, ReportCell>;
+};
+export type Report = {
+  name: ReportName;
+  title: string;
+  branch: string;
+  from: string;
+  to: string;
+  sections: ReportSection[];
+};
+
+export const dashboardQuery = z.object({ branch_id: z.uuid() });
+export type Dashboard = {
+  business_date: string;
+  /** Today so far, and the same weekday last week up to the same time. */
+  today: DashboardDay;
+  last_week: DashboardDay;
+  /** The last 30 days before today, oldest first, from the daily summaries. */
+  days: { date: string; total_paise: number; bills: number }[];
+  attention: {
+    waiting_orders: number;
+    open_calls: number;
+    failed_prints: number;
+    unpaid_bills: { id: string; number: string; table: string | null; due_paise: number }[];
+    /** Drawers still open from an earlier day. */
+    old_drawers: number;
+    /** Money to hand back: credit notes not refunded yet, payments made twice. */
+    owed_back_paise: number;
+  };
+  open_tables: number;
+  guests_now: number;
+  /** Orders on tables not billed yet. */
+  running_paise: number;
+  selling: { name: string; quantity: number; paise: number }[];
+  leaking: {
+    voids: number;
+    voids_paise: number;
+    discounts_paise: number;
+    cancelled_after_start: number;
+    cancelled_after_start_paise: number;
+    unpaid_closes: number;
+    credit_notes_paise: number;
+    reprints: number;
+  };
+  recent_payments: { id: string; at: string; method: string; amount_paise: number; table: string | null }[];
+};
+export type DashboardDay = {
+  total_paise: number;
+  bills: number;
+  orders: number;
+  qr_orders: number;
+  guests: number;
+  paid_paise: number;
+};
+
+export const feedbackBody = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(1000).nullable().default(null),
+});
+
+// ── Running the platform (Phase 7) ──────────────────────────────────────────
+export const SUBSCRIPTION_METHODS = ['upi', 'bank_transfer', 'card', 'cheque', 'cash'] as const;
+/** A renewal paid outside the app: the plan runs to period_end from the old end or today. */
+export const platformPaymentBody = z.object({
+  plan_key: z.string().min(1).max(40),
+  interval: z.enum(['month', 'year']),
+  amount_paise: z.number().int().min(1).max(100_000_000_00),
+  tax_paise: z.number().int().min(0).max(100_000_000_00),
+  method: z.enum(SUBSCRIPTION_METHODS),
+  reference: z.string().trim().max(80).nullable().default(null),
+  period_end: z.iso.datetime({ offset: true }),
+});
+export const planKeyParams = z.object({ key: z.string().regex(/^[a-z_]{1,40}$/) });
+/** A price change is a new version: restaurants already on the plan keep theirs. */
+export const planVersionBody = z.object({
+  name: text(60),
+  monthly_paise: z.number().int().min(0).max(100_000_000_00),
+  annual_paise: z.number().int().min(0).max(100_000_000_00),
+  entitlements: z.record(z.string().regex(/^[a-z_]{1,40}$/), z.union([z.boolean(), z.number().int().min(0)])),
+});
+export const TICKET_STATUSES = ['open', 'waiting', 'resolved'] as const;
+export const supportTicketBody = z.object({
+  subject: text(120),
+  body: text(5000),
+  priority: z.enum(['normal', 'urgent']).default('normal'),
+});
+export const supportMessageBody = z.object({ body: text(5000) });
+export const ticketStatusBody = z.object({ status: z.enum(TICKET_STATUSES) });
+export const platformTicketsQuery = z.object({ status: z.enum(TICKET_STATUSES).optional() });
+/** The owner lets support look for a few hours; it ends by itself. */
+export const supportAccessBody = z.object({
+  reason: text(300),
+  hours: z.number().int().min(1).max(24),
+});
+export const platformAuditQuery = z.object({
+  restaurant_id: z.uuid().optional(),
+  before: z
+    .string()
+    .regex(/^\d{1,18}$/)
+    .optional(),
+});
+
+export type SupportTicket = {
+  id: string;
+  restaurant_id: string;
+  restaurant_name?: string;
+  subject: string;
+  status: (typeof TICKET_STATUSES)[number];
+  priority: 'normal' | 'urgent';
+  opened_by: string | null;
+  created_at: string;
+  updated_at: string;
+  messages_count: number;
+  /** Who wrote last: a ticket waits on whoever did not. */
+  last_from_platform: boolean;
+};
+export type SupportMessage = {
+  id: string;
+  from_platform: boolean;
+  author_name: string;
+  body: string;
+  created_at: string;
+};
+export type SupportAccess = {
+  id: string;
+  reason: string;
+  granted_by: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+};
+export type SubscriptionPayment = {
+  id: string;
+  amount_paise: number;
+  tax_paise: number;
+  status: string;
+  method: string | null;
+  reference: string | null;
+  period_start: string;
+  period_end: string;
+  created_at: string;
+};
+export type Reminder = {
+  id: string;
+  restaurant_id: string;
+  restaurant_name?: string;
+  kind: 'expiry_7' | 'expiry_3' | 'expiry_1';
+  to_email: string;
+  subject: string;
+  created_at: string;
+  sent_at: string | null;
+  error: string | null;
+};
+export type MySubscription = {
+  plan_key: string;
+  plan_name: string;
+  status: Me['subscription']['status'];
+  interval: 'month' | 'year' | null;
+  current_period_start: string;
+  current_period_end: string;
+  entitlements: Record<string, boolean | number>;
+  payments: SubscriptionPayment[];
+  reminders: Reminder[];
+};
+export type PlatformToday = {
+  ending: PlatformRestaurant[];
+  past_due: PlatformRestaurant[];
+  restricted: PlatformRestaurant[];
+  new_restaurants: PlatformRestaurant[];
+  tickets: SupportTicket[];
+  unsent_reminders: Reminder[];
+  /** Restaurants that signed up a week or more ago and have not billed yet. */
+  stuck: (PlatformRestaurant & { step: string })[];
+};
+export type Onboarding = {
+  tables: number;
+  dishes: number;
+  staff: number;
+  devices: number;
+  first_order_at: string | null;
+  first_bill_at: string | null;
+  last_order_at: string | null;
+  owner_name: string | null;
+  owner_email: string | null;
+  owner_phone: string | null;
+};
+export type PlatformProfile = {
+  restaurant: PlatformRestaurant;
+  onboarding: Onboarding;
+  usage: { date: string; orders: number; qr_orders: number; bills: number; devices: number }[];
+  payments: SubscriptionPayment[];
+  tickets: SupportTicket[];
+  access: (SupportAccess & { active: boolean })[];
+  reminders: Reminder[];
+};
+export type PlatformPlan = Plan & {
+  id: string;
+  version: number;
+  created_at: string;
+  entitlements: Record<string, boolean | number>;
+  restaurants: number;
+};
+export type PlatformAnalytics = {
+  /** Monthly recurring revenue: yearly plans count as a twelfth. */
+  mrr_paise: number;
+  by_status: { status: string; count: number }[];
+  by_plan: { plan_key: string; plan_name: string; count: number; mrr_paise: number }[];
+  signups: { month: string; count: number }[];
+  /** Trials that ended in the month, and how many became paying. */
+  conversion: { month: string; ended: number; paid: number }[];
+  usage: { date: string; restaurants: number; orders: number; qr_orders: number; bills: number }[];
+  collected: { month: string; amount_paise: number }[];
+};
+export type PlatformAuditEntry = {
+  id: string;
+  created_at: string;
+  admin: string | null;
+  restaurant_id: string;
+  restaurant_name: string | null;
+  action: string;
+  before: unknown;
+  after: unknown;
+  reason: string | null;
 };

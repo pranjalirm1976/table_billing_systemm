@@ -5,6 +5,7 @@ import { api, Button, Field, Form, formatDate, Notice, Section, Select } from '@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useRefresh } from './data.ts';
+import { useMe } from './session.ts';
 import { SettingsTabs } from './settings-tabs.tsx';
 import { Loading, PageTitle } from './shell.tsx';
 
@@ -18,6 +19,7 @@ export function PaymentSettings() {
     queryFn: () => api.get<Accounts>('/payment-accounts'),
   });
   const refresh = useRefresh('payment-accounts', 'payment-gateway');
+  const allowed = Boolean(useMe().subscription.entitlements.gateway_payments);
   const [connecting, setConnecting] = useState(false);
   if (!query.data) {
     return (
@@ -74,7 +76,9 @@ export function PaymentSettings() {
         {!active.length && !connecting && (
           <div className="grid gap-3">
             <p className="text-quiet">No gateway is connected. UPI payments use your own UPI ID.</p>
-            {can_connect && providers.length > 0 ? (
+            {!allowed ? (
+              <Notice tone="wait">A payment gateway is part of the Professional plan. See Settings, Plan.</Notice>
+            ) : can_connect && providers.length > 0 ? (
               <Button className="justify-self-start" onClick={() => setConnecting(true)}>
                 Connect a gateway
               </Button>

@@ -21,6 +21,7 @@ import { staffRoute } from '../../http/routes.ts';
 import type { StaffAuth } from '../../http/session.ts';
 import { writeAudit } from '../audit/index.ts';
 import { emitEvent } from '../events/index.ts';
+import { loadSubscription } from '../tenancy/index.ts';
 import { type FakeGateway, type Gateway, type GatewayAccount, QR_MINUTES, seal, unseal } from './gateway.ts';
 import { loadBills } from './read.ts';
 import { closeIfSettled, lockBill } from './settle.ts';
@@ -57,6 +58,7 @@ export function gatewayRoutes(app: FastifyInstance, deps: Deps) {
     method: 'POST',
     url: '/payment-accounts',
     access: 'settings.manage',
+    feature: 'gateway_payments',
     body: paymentAccountBody,
     handler: async ({ tx, auth, body, audit, request }) => {
       const key = deps.config.PAYMENT_SECRETS_KEY;
@@ -122,7 +124,12 @@ export function gatewayRoutes(app: FastifyInstance, deps: Deps) {
     method: 'GET',
     url: '/payment-gateway',
     access: 'any_staff',
-    handler: async ({ tx }) => ({ provider: (await activeAccount(tx, deps))?.provider ?? null }),
+    // Without the feature in the plan the till offers the restaurant's own UPI QR instead.
+    handler: async ({ tx }) => ({
+      provider: (await loadSubscription(tx)).entitlements.gateway_payments
+        ? ((await activeAccount(tx, deps))?.provider ?? null)
+        : null,
+    }),
   });
 
   // ── At the till ───────────────────────────────────────────────────────────
@@ -131,6 +138,7 @@ export function gatewayRoutes(app: FastifyInstance, deps: Deps) {
     method: 'POST',
     url: '/bills/:id/payment-qr',
     access: 'payments.record',
+    feature: 'gateway_payments',
     params: idParams,
     body: paymentQrBody,
     handler: async ({ tx, auth, params, body, emit }): Promise<GatewayQr> => {
