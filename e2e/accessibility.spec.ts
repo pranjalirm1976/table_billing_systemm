@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
-import { finishSignUp, open, POS, startSignUp } from './helpers.ts';
+import { finishSignUp, open, POS, picture, startSignUp } from './helpers.ts';
 
 const ADMIN = 'http://localhost:5174';
 
@@ -25,11 +25,13 @@ test('the main screens have no serious accessibility problems', async ({ browser
   await startSignUp(owner, `Axe ${run}`, `owner-${run}@example.test`);
   await finishSignUp(owner, `owner-${run}@example.test`);
   await check(owner, 'floor with checklist');
+  await picture(owner, '17-first-steps');
 
   await owner.goto(`${POS}/setup`);
   await owner.getByRole('button', { name: 'Add the sample menu and tables' }).click();
   await expect(owner.getByText('The sample menu and tables are in.')).toBeVisible();
   await check(owner, 'checklist');
+  await picture(owner, '18-setup');
 
   const screens: [string, string, string][] = [
     ['/', 'floor', 'S1'],
@@ -48,6 +50,7 @@ test('the main screens have no serious accessibility problems', async ({ browser
     await owner.goto(`${POS}${path}`);
     await expect(owner.getByText(text, { exact: false }).first()).toBeVisible();
     await check(owner, name);
+    if (name === 'help') await picture(owner, '19-help');
   }
 
   // Seating a table.
