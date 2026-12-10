@@ -25,11 +25,15 @@ export function TableSettings() {
                   <li key={table.id}>
                     <Button
                       look="plain"
-                      className="flex w-full items-center justify-between"
-                      aria-label={`Edit table ${table.label}`}
+                      className="relative flex w-full items-center justify-between"
                       onClick={() => setOpen({ kind: 'table', table })}
                     >
-                      {table.label} <span className="font-normal text-quiet">{table.seats} seats</span>
+                      <span className="sr-only">
+                        Edit table {table.label}, {table.seats} seats
+                      </span>
+                      <span aria-hidden="true" className="contents">
+                        {table.label} <span className="font-normal text-quiet">{table.seats} seats</span>
+                      </span>
                     </Button>
                   </li>
                 ))}

@@ -80,9 +80,9 @@ test('a waiter takes orders, takes a dish back, moves and joins tables', async (
     await target.click();
   };
   await tap(waiter.getByRole('button', { name: 'Table 2, Free' }));
-  await tap(waiter.getByRole('button', { name: 'Dal Makhani', exact: true }));
-  await tap(waiter.getByRole('button', { name: 'Butter Naan', exact: true }));
-  await tap(waiter.getByRole('button', { name: 'Jeera Rice', exact: true }));
+  await tap(waiter.getByRole('button', { name: /^Dal Makhani,/ }));
+  await tap(waiter.getByRole('button', { name: /^Butter Naan,/ }));
+  await tap(waiter.getByRole('button', { name: /^Jeera Rice,/ }));
   await picture(waiter, '70-phone-dishes');
   await tap(waiter.getByRole('button', { name: /^Review 3 new/ }));
   await picture(waiter, '71-phone-review');
@@ -97,7 +97,7 @@ test('a waiter takes orders, takes a dish back, moves and joins tables', async (
   await owner.keyboard.press('Enter');
   // Popular comes first once dishes have been sold; the rest is one tap away.
   await owner.getByRole('button', { name: 'Mains', exact: true }).click();
-  await owner.getByRole('button', { name: 'Paneer Butter Masala', exact: true }).click();
+  await owner.getByRole('button', { name: /^Paneer Butter Masala,/ }).click();
   await owner.getByRole('dialog').getByLabel('Hot').check();
   await owner.getByRole('dialog').getByRole('button', { name: 'Add for ₹270' }).click();
   await picture(owner, '72-till-table');
@@ -166,7 +166,7 @@ test('a waiter takes orders, takes a dish back, moves and joins tables', async (
   await waiter.getByRole('link', { name: '← Floor' }).click();
   await waiter.context().setOffline(true);
   await waiter.getByRole('button', { name: 'Table 4, Free' }).click();
-  await waiter.getByRole('button', { name: 'Dal Makhani', exact: true }).click();
+  await waiter.getByRole('button', { name: /^Dal Makhani,/ }).click();
   await waiter.getByRole('button', { name: /^Review 1 new/ }).click();
   await waiter.getByRole('button', { name: 'Send 1 dish · ₹220' }).click();
   await expect(waiter.getByText(/Saved on this device/)).toBeVisible();
@@ -193,14 +193,14 @@ test('the built till opens and takes an order without a connection', async ({ br
   await phone.reload();
   await expect(phone.getByRole('heading', { name: 'Floor' })).toBeVisible();
   await phone.getByRole('button', { name: 'Table 1, Free' }).click();
-  await expect(phone.getByRole('button', { name: 'Dal Makhani', exact: true })).toBeVisible();
+  await expect(phone.getByRole('button', { name: /^Dal Makhani,/ })).toBeVisible();
   await phone.waitForTimeout(1_500); // the screens are written to the device a second after a change
 
   await phone.context().setOffline(true);
   await phone.reload();
   await expect(phone.getByRole('heading', { name: 'Table 1' })).toBeVisible();
   await expect(phone.getByText(/^Not connected/)).toBeVisible({ timeout: 15_000 });
-  await phone.getByRole('button', { name: 'Dal Makhani', exact: true }).click();
+  await phone.getByRole('button', { name: /^Dal Makhani,/ }).click();
   await phone.getByRole('button', { name: /^Review 1 new/ }).click();
   await phone.getByRole('button', { name: 'Send 1 dish · ₹220' }).click();
   await expect(phone.getByText(/Saved on this device/)).toBeVisible();

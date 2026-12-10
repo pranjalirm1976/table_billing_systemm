@@ -1,5 +1,6 @@
-// 200 guests at 40 tables order within a few minutes, on bad connections.
-// Run with "npm run test:load". Uses the test database, never the development one.
+// 200 guests at 40 tables order within a few minutes, on bad connections, in
+// each of several restaurants at once: "npm run test:load -- 3" runs three.
+// Uses the test database, never the development one.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -14,22 +15,28 @@ const THINK_MS = 20_000; // a guest is usually slower, so this is busier than a 
 const LOST_ANSWERS = 0.15;
 const PORT = 4100;
 const base = `http://127.0.0.1:${PORT}/v1`;
+const PLACES = Math.max(1, Number(process.argv[2] ?? 1));
 
 await setup();
 const prepare = await startApp();
-const r = await newRestaurant(prepare.client, 'Busy Place');
-const till = await r.enrol();
-const labels = Array.from({ length: TABLES }, (_, i) => `${i + 1}`);
-await ok(r.owner.post('/tables', { branch_id: r.branchId, area_id: null, seats: 5, labels }));
-for (let c = 1; c <= 12; c++) {
-  const { id } = await ok(r.owner.post('/menu/categories', category(`Category ${c}`)));
-  const add = (n: number) =>
-    r.owner.post('/menu/items', dish(id, `Dish ${c}.${n}`, { description: 'Slowly cooked, with a fresh salad' }));
-  for (let n = 1; n <= 10; n++) await ok(add(n));
+async function place(n: number) {
+  const r = await newRestaurant(prepare.client, `Busy Place ${n}`);
+  const till = await r.enrol();
+  const labels = Array.from({ length: TABLES }, (_, i) => `${i + 1}`);
+  await ok(r.owner.post('/tables', { branch_id: r.branchId, area_id: null, seats: 5, labels }));
+  for (let c = 1; c <= 12; c++) {
+    const { id } = await ok(r.owner.post('/menu/categories', category(`Category ${c}`)));
+    const add = (d: number) =>
+      r.owner.post('/menu/items', dish(id, `Dish ${c}.${d}`, { description: 'Slowly cooked, with a fresh salad' }));
+    for (let d = 1; d <= 10; d++) await ok(add(d));
+  }
+  const qrPath = `/branches/${r.branchId}/qr-ordering`;
+  await ok(r.owner.put(qrPath, { enabled: true, approval_mode: 'approve_first' }));
+  const codes: { url: string }[] = (await ok(r.owner.get(qrPath))).codes;
+  return { r, till, codes, sent: new Set<string>() };
 }
-const qrPath = `/branches/${r.branchId}/qr-ordering`;
-await ok(r.owner.put(qrPath, { enabled: true, approval_mode: 'approve_first' }));
-const codes: { url: string }[] = (await ok(r.owner.get(qrPath))).codes;
+const places: Awaited<ReturnType<typeof place>>[] = [];
+for (let n = 1; n <= PLACES; n++) places.push(await place(n));
 
 const { config } = prepare.deps;
 const server = spawn(process.execPath, ['apps/api/src/server.ts'], {
@@ -89,14 +96,14 @@ function browser(origin: string, cookies: Record<string, string> = {}) {
   };
 }
 
-const sentKeys = new Set<string>();
 const streams = new AbortController();
 let events = 0;
 
 async function guest(index: number) {
+  const { codes, sent } = places[index % PLACES] as (typeof places)[number];
   const phone = browser(GUEST_ORIGIN);
   await sleep(Math.random() * 10_000);
-  const token = codes[index % TABLES]?.url.split('/t/')[1];
+  const token = codes[Math.floor(index / PLACES) % TABLES]?.url.split('/t/')[1];
   const home = await phone.send<GuestHome>('open the menu', 'POST', `/public/qr/${token}/join`);
   const dishes = home.menu.categories.flatMap((c) => c.dishes);
   for (let n = 0; n < ORDERS_EACH; n++) {
@@ -104,7 +111,7 @@ async function guest(index: number) {
     const picked = Array.from({ length: 3 }, () => dishes[Math.floor(Math.random() * dishes.length)]);
     const items = [...new Set(picked)].map((d) => ({ variant_id: d?.variants[0]?.id }));
     const order = cart(items.length * 28000, items, { confirm_repeat: true });
-    sentKeys.add(order.client_request_id);
+    sent.add(order.client_request_id);
     // A lost answer: the phone sends the same order again, sometimes twice at once.
     const copies = Math.random() < LOST_ANSWERS ? 2 : 1;
     await Promise.all(
@@ -127,7 +134,7 @@ async function follow(phone: ReturnType<typeof browser>) {
 }
 
 let serving = true;
-async function waiter() {
+async function waiter({ r, till }: (typeof places)[number]) {
   const screen = browser(ORIGIN, { ...r.owner.cookies });
   const device = browser(ORIGIN, { ...till.client.cookies });
   for (let round = 0; serving; round++) {
@@ -140,21 +147,27 @@ async function waiter() {
   }
 }
 
-console.log(`${GUESTS} guests, ${TABLES} tables, ${ORDERS_EACH} orders each`);
-const waiters = Promise.all([waiter(), waiter()]);
-const guests = await Promise.allSettled(Array.from({ length: GUESTS }, (_, i) => guest(i)));
+console.log(`${PLACES} × (${GUESTS} guests, ${TABLES} tables), ${ORDERS_EACH} orders each`);
+const started = performance.now();
+const waiters = Promise.all(places.flatMap((p) => [waiter(p), waiter(p)]));
+const guests = await Promise.allSettled(Array.from({ length: GUESTS * PLACES }, (_, i) => guest(i)));
+const seconds = (performance.now() - started) / 1000;
 await sleep(3000);
 serving = false;
 await waiters;
 
 const db = ownerSql();
-const { rows } = await db.query(
-  `select count(*)::int as orders, count(distinct client_request_id)::int as keys,
-     count(distinct order_no)::int as numbers, max(order_no) as last,
-     count(distinct table_session_id)::int as visits, count(*) filter (where status <> 'confirmed')::int as open
-   from app.orders where branch_id = $1`,
-  [r.branchId],
-);
+const results = [];
+for (const { r, sent } of places) {
+  const { rows } = await db.query(
+    `select count(*)::int as orders, count(distinct client_request_id)::int as keys,
+       count(distinct order_no)::int as numbers, max(order_no) as last,
+       count(distinct table_session_id)::int as visits, count(*) filter (where status <> 'confirmed')::int as open
+     from app.orders where branch_id = $1`,
+    [r.branchId],
+  );
+  results.push({ ...rows[0], sent: sent.size });
+}
 for (const [name, values] of Object.entries(times)) {
   values.sort((a, b) => a - b);
   const at = (share: number) => `${Math.round(values[Math.floor(values.length * share)] ?? 0)} ms`.padStart(8);
@@ -162,9 +175,11 @@ for (const [name, values] of Object.entries(times)) {
     `${name.padEnd(20)} ${String(values.length).padStart(5)} ×  half ${at(0.5)}  95% ${at(0.95)}  99% ${at(0.99)}`,
   );
 }
+const total = results.reduce((a, b) => a + b.sent, 0);
+console.log(`Orders: ${total} in ${seconds.toFixed(0)} s, ${(total / seconds).toFixed(1)} a second`);
 console.log('Live messages to guests:', events);
 console.log('Refused:', refused);
-console.log('In the database:', rows[0], 'sent:', sentKeys.size);
+console.log('In the database:', results);
 
 streams.abort();
 server.kill();
@@ -173,7 +188,9 @@ await db.end();
 await prepare.stop();
 
 const failed = guests.filter((g) => g.status === 'rejected').length;
-const { orders, keys, numbers, last, visits, open } = rows[0];
-const exact = [orders, keys, numbers, last].every((n) => n === sentKeys.size) && visits === TABLES && !open;
+const exact = results.every(
+  ({ orders, keys, numbers, last, visits, open, sent }) =>
+    [orders, keys, numbers, last].every((n) => n === sent) && visits === TABLES && !open,
+);
 console.log(exact && !failed ? 'No order was lost or doubled.' : `FAILED: ${failed} guests had an error.`);
 process.exit(exact && !failed ? 0 : 1);

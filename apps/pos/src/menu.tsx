@@ -1,5 +1,6 @@
-import { type Dish, isAvailable, type Menu, type MenuCategory, type ModifierGroup } from '@pos/contracts';
-import { api, Button, Dialog, Field, FoodMark, Form, Select, useAction } from '@pos/ui';
+import type { Dish, Menu, MenuCategory, ModifierGroup } from '@pos/contracts';
+import { isAvailable } from '@pos/contracts/values';
+import { api, Button, Dialog, Field, FOOD_LABELS, FoodMark, Form, Select, useAction } from '@pos/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
@@ -167,20 +168,32 @@ export function MenuPage() {
                 <li key={dish.id} className="flex items-center">
                   <button
                     type="button"
-                    aria-label={`Edit ${dish.name}`}
                     onClick={() => setOpen({ kind: 'dish', dish })}
-                    className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left hover:bg-brand-soft"
+                    className="relative flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left hover:bg-brand-soft"
                   >
-                    <FoodMark type={dish.food_type} />
-                    {dish.image_url && (
-                      <img src={dish.image_url} alt="" className="h-9 w-12 rounded-base object-cover" />
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="font-medium">{dish.name}</span>
-                      {dish.short_code && <span className="ml-2 text-sm text-quiet">{dish.short_code}</span>}
-                      {!isAvailable(dish) && <span className="ml-2 text-sm font-semibold text-late">Sold out</span>}
+                    {/* The name to say and to click by voice; the row below is the same, drawn. */}
+                    <span className="sr-only">
+                      {[
+                        `Edit ${dish.name}`,
+                        FOOD_LABELS[dish.food_type],
+                        isAvailable(dish) ? '' : 'sold out',
+                        priceText(dish.variants),
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
                     </span>
-                    <span className="max-w-1/2 text-right tabular-nums">{priceText(dish.variants)}</span>
+                    <span aria-hidden="true" className="contents">
+                      <FoodMark type={dish.food_type} />
+                      {dish.image_url && (
+                        <img src={dish.image_url} alt="" className="h-9 w-12 rounded-base object-cover" />
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="font-medium">{dish.name}</span>
+                        {dish.short_code && <span className="ml-2 text-sm text-quiet">{dish.short_code}</span>}
+                        {!isAvailable(dish) && <span className="ml-2 text-sm font-semibold text-late">Sold out</span>}
+                      </span>
+                      <span className="max-w-1/2 text-right tabular-nums">{priceText(dish.variants)}</span>
+                    </span>
                   </button>
                   {sorting && !search && (
                     <Movers
@@ -354,12 +367,8 @@ function Choices({ groups }: { groups: ModifierGroup[] }) {
         <ul className="divide-y divide-line border-y border-line">
           {groups.map((group) => (
             <li key={group.id}>
-              <button
-                type="button"
-                aria-label={`Edit ${group.name}`}
-                onClick={() => setOpen(group)}
-                className="w-full py-3 text-left hover:text-brand"
-              >
+              <button type="button" onClick={() => setOpen(group)} className="w-full py-3 text-left hover:text-brand">
+                <span className="sr-only">Edit </span>
                 <span className="font-semibold">{group.name}</span>
                 <span className="block text-sm text-quiet">{group.options.map((o) => o.name).join(', ')}</span>
               </button>

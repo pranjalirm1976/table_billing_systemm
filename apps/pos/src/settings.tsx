@@ -1,5 +1,5 @@
 import type { Branch, Device } from '@pos/contracts';
-import { api, Button, Dialog, Field, Form, formatDate, Notice, Section, Select, TwoStepSetup } from '@pos/ui';
+import { api, apiUrl, Button, Dialog, Field, Form, formatDate, Notice, Section, Select, TwoStepSetup } from '@pos/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useCan, useMe } from './session.ts';
@@ -17,6 +17,7 @@ export function SettingsPage() {
         <>
           <Business />
           <Devices />
+          <YourData />
         </>
       )}
       <OwnPin />
@@ -213,6 +214,23 @@ function NewDevice({ devices }: { devices: Device[] }) {
           ))}
       </Select>
     </Form>
+  );
+}
+
+function YourData() {
+  return (
+    <Section
+      title="Your data"
+      intro="Every record of your restaurant, one spreadsheet each, in a single ZIP file. It stays yours whatever happens to your plan."
+    >
+      <a
+        href={apiUrl('/export')}
+        className="inline-flex min-h-12 items-center justify-self-start rounded-base border border-line bg-white px-4 font-medium hover:bg-brand-soft"
+      >
+        Download all your data
+      </a>
+      <p className="text-sm text-quiet">PINs, passwords and payment keys are left out.</p>
+    </Section>
   );
 }
 

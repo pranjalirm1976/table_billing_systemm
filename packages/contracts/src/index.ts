@@ -1,5 +1,8 @@
 // Request and response shapes shared by the API and the web apps.
 import { z } from 'zod';
+import { REPORTS, STATES } from './values.ts';
+
+export * from './values.ts';
 
 // ── Permissions ─────────────────────────────────────────────────────────────
 // The database holds the same list (migration 0002); a test compares the two.
@@ -29,44 +32,6 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number];
 
 // ── Indian states (GST state codes) ─────────────────────────────────────────
-export const STATES: Record<string, string> = {
-  '01': 'Jammu and Kashmir',
-  '02': 'Himachal Pradesh',
-  '03': 'Punjab',
-  '04': 'Chandigarh',
-  '05': 'Uttarakhand',
-  '06': 'Haryana',
-  '07': 'Delhi',
-  '08': 'Rajasthan',
-  '09': 'Uttar Pradesh',
-  '10': 'Bihar',
-  '11': 'Sikkim',
-  '12': 'Arunachal Pradesh',
-  '13': 'Nagaland',
-  '14': 'Manipur',
-  '15': 'Mizoram',
-  '16': 'Tripura',
-  '17': 'Meghalaya',
-  '18': 'Assam',
-  '19': 'West Bengal',
-  '20': 'Jharkhand',
-  '21': 'Odisha',
-  '22': 'Chhattisgarh',
-  '23': 'Madhya Pradesh',
-  '24': 'Gujarat',
-  '26': 'Dadra and Nagar Haveli and Daman and Diu',
-  '27': 'Maharashtra',
-  '29': 'Karnataka',
-  '30': 'Goa',
-  '31': 'Lakshadweep',
-  '32': 'Kerala',
-  '33': 'Tamil Nadu',
-  '34': 'Puducherry',
-  '35': 'Andaman and Nicobar Islands',
-  '36': 'Telangana',
-  '37': 'Andhra Pradesh',
-  '38': 'Ladakh',
-};
 /** Union territories without a legislature charge UTGST instead of SGST. */
 export const UTGST_STATES = ['04', '26', '31', '35', '38'];
 
@@ -758,8 +723,6 @@ export function isServed(category: Pick<MenuCategory, 'serve_from' | 'serve_unti
 }
 
 /** True when a dish can be ordered now. A dish that is sold out for today returns by itself. */
-export const isAvailable = (dish: Pick<Dish, 'sold_out'>, now = Date.now()) =>
-  !dish.sold_out || (dish.sold_out.until !== null && Date.parse(dish.sold_out.until) <= now);
 
 // ── Kitchen ─────────────────────────────────────────────────────────────────
 export const PREP_STATUSES = ['new', 'accepted', 'preparing', 'ready', 'served', 'cancelled'] as const;
@@ -1128,19 +1091,6 @@ export type CashShift = {
 
 // ── Reports, dashboard, feedback ──
 
-export const REPORTS = [
-  'sales',
-  'items',
-  'hours',
-  'tables',
-  'staff',
-  'payments',
-  'discounts',
-  'sources',
-  'gst',
-  'leakage',
-  'feedback',
-] as const;
 export type ReportName = (typeof REPORTS)[number];
 export const reportParams = z.object({ name: z.enum(REPORTS) });
 /** Business days, both included. At most a year and a day, so 1 April to 1 April fits. */
@@ -1393,3 +1343,33 @@ export type PlatformAuditEntry = {
   after: unknown;
   reason: string | null;
 };
+
+// ── Setup and export (Phase 8) ──────────────────────────────────────────────
+export const SETUP_STEPS = [
+  'business',
+  'gst',
+  'menu',
+  'tables',
+  'staff',
+  'device',
+  'payments',
+  'printer',
+  'qr',
+  'backup_internet',
+  'first_order',
+  'first_bill',
+] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
+export type Setup = {
+  steps: { key: SetupStep; done: boolean; optional: boolean }[];
+  /** The owner said: no GST registration, or a backup connection is ready. */
+  confirmed: { no_gst: boolean; backup_internet: boolean };
+  dismissed: boolean;
+};
+export const setupQuery = z.object({ branch_id: z.uuid() });
+export const setupBody = z.object({
+  branch_id: z.uuid(),
+  no_gst: z.boolean().optional(),
+  backup_internet: z.boolean().optional(),
+  dismissed: z.boolean().optional(),
+});

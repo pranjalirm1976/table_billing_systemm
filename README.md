@@ -1,6 +1,6 @@
 # Restaurant POS and QR ordering
 
-Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Built so far: Phase 1 (accounts, staff, devices, Super Admin), Phase 2 (tables, menu, taxes), Phase 3 (guests order by QR code), Phase 4 (waiters, moving and joining tables), Phase 5 (kitchen screen and printing) and Phase 6 (bills, GST, payments, cash drawer), apart from what [07 §7.3](docs/architecture/07-delivery-plan.md) lists as open.
+Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Built so far: Phase 1 (accounts, staff, devices, Super Admin), Phase 2 (tables, menu, taxes), Phase 3 (guests order by QR code), Phase 4 (waiters, moving and joining tables), Phase 5 (kitchen screen and printing), Phase 6 (bills, GST, payments, cash drawer), Phase 7 (reports, plans, support, Super Admin) and Phase 8 (setup checklist, help, sample data, data export, accessibility, restore drill), apart from what [07 §7.3](docs/architecture/07-delivery-plan.md) lists as open.
 
 ## Run it on your computer
 
@@ -81,8 +81,11 @@ Two-step login is set up at the first visit.
 | `npm run lint` · `npm run typecheck` · `npm run build` | Static checks |
 | `npm test` | API, tenant isolation, login service. Uses its own database |
 | `npx playwright install chromium`, then `npm run test:e2e` | The first day of a restaurant, its menu, guests who order by phone, and waiters at work, including the built till taking an order without a connection, and a kitchen that cooks from its screen while a print agent prints to a pretend printer that is unplugged on the way, and a cashier's day of bills, payments, a dish given back and a drawer that balances, plus a gateway QR paid by the test gateway, in real browsers. Leaves test restaurants in the local database |
-| `npm run test:load` | 200 guests order at 40 tables, on bad connections. Uses the test database |
+| `npm run test:load` | 200 guests order at 40 tables, on bad connections. `-- 3` runs three such restaurants at once. Uses the test database |
+| `npm run db:drill` | Backs up the database, restores it into a new database, checks every table's rows, removes the copy. Times each step. Never changes the source |
 | `npm run test:random -- 1000 6` | The randomised test: waiters, tills and phones order, move, join, bill, pay, give dishes back and lose their connection at random, and guests pay the test gateway late, twice or wrongly. Every screen must then show what the database holds, every paisa the gateway took must be recorded once, and no bill may be paid or credited beyond its total. `CODES=1` also counts the refusals by code. 1,000 seeds, 6 at a time. `SEED=n` starts elsewhere; `-- 10,42` repeats exactly those seeds; `DEBUG=1` prints the screens of a failure (slower, so it can cause failures of its own). Uses the test database: run nothing else on it meanwhile |
+
+Deploying, restoring and what to do when something breaks: [docs/operations/runbooks.md](docs/operations/runbooks.md).
 
 ## Where things are
 

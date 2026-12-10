@@ -1,4 +1,5 @@
-import { type Dish, isAvailable } from '@pos/contracts';
+import type { Dish } from '@pos/contracts';
+import { isAvailable } from '@pos/contracts/values';
 import { api, Button, FoodMark, useAction } from '@pos/ui';
 import { useState } from 'react';
 import { useBranchId, useMenu, useRefresh } from './data.ts';

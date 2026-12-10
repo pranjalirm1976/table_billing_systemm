@@ -1,4 +1,5 @@
-import { STATES, type TaxGroup, type TaxRate, type TaxRegistration } from '@pos/contracts';
+import type { TaxGroup, TaxRate, TaxRegistration } from '@pos/contracts';
+import { STATES } from '@pos/contracts/values';
 import { api, Button, Dialog, Field, Form, formatDate, RadioGroup, Section, Select, useAction } from '@pos/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';

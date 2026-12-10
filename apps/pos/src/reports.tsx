@@ -1,6 +1,7 @@
 // Reports for the owner and the manager: choose what and which days, read it, or take it to a
 // spreadsheet. Every figure comes from the bills themselves; the server does the adding up.
-import { REPORTS, type Report, type ReportCell, type ReportColumn, type ReportName } from '@pos/contracts';
+import type { Report, ReportCell, ReportColumn, ReportName } from '@pos/contracts';
+import { REPORTS } from '@pos/contracts/values';
 import { api, apiUrl, formatRupees, formatTime, Notice } from '@pos/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';

@@ -1,10 +1,10 @@
-import type { AuditEntry, Device, StaffMember } from '@pos/contracts';
+import type { AuditEntry } from '@pos/contracts';
 import { api, Button, formatTime } from '@pos/ui';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, Navigate } from '@tanstack/react-router';
-import { useFloor, useMenu, useQrOrdering, useTaxGroups } from './data.ts';
 import { FloorPage } from './floor.tsx';
 import { useCan, useMe } from './session.ts';
+import { SETUP_STEPS, useSetup } from './setup-steps.ts';
 import { Loading, PageTitle } from './shell.tsx';
 import { SoldOutPage } from './sold-out.tsx';
 
@@ -23,52 +23,30 @@ export function HomePage() {
 }
 
 function FirstSteps() {
-  const me = useMe();
-  const branch = me.branches[0];
-  const staff = useQuery({ queryKey: ['staff'], queryFn: () => api.get<{ staff: StaffMember[] }>('/staff') });
-  const devices = useQuery({ queryKey: ['devices'], queryFn: () => api.get<{ devices: Device[] }>('/devices') });
-  const menu = useMenu();
-  const floor = useFloor();
-  const taxes = useTaxGroups();
-  const qr = useQrOrdering();
-  if (!staff.data || !devices.data || !menu.data || !floor.data || !taxes.data || !qr.data) return null;
-
-  const steps = [
-    { done: floor.data.tables.length > 0, text: 'Add your tables', to: '/settings/tables' },
-    { done: menu.data.dishes.length > 0, text: 'Add your menu, from a spreadsheet or by hand', to: '/menu' },
-    {
-      done: taxes.data.length > 0,
-      text: 'Enter your GST details, if you are registered',
-      to: '/settings/taxes',
-      optional: true,
-    },
-    { done: Boolean(branch?.address && branch.phone), text: 'Enter your address and phone number', to: '/settings' },
-    { done: Boolean(branch?.fssai_number), text: 'Enter your FSSAI licence number', to: '/settings' },
-    { done: staff.data.staff.length > 1, text: 'Add the people who work with you', to: '/staff' },
-    { done: devices.data.devices.length > 0, text: 'Connect your till or a waiter phone', to: '/settings' },
-    {
-      done: qr.data.enabled,
-      text: 'Let guests order with their phones, if you like',
-      to: '/settings/qr',
-      optional: true,
-    },
-  ].filter((step) => !step.done);
-  // Not every restaurant needs these, so they alone must not stay here forever.
-  if (steps.every((step) => step.optional)) return null;
+  const setup = useSetup().data;
+  if (!setup || setup.dismissed) return null;
+  const left = setup.steps.filter((step) => !step.done && !step.optional);
+  if (!left.length) return null;
   return (
     <section className="mb-8 grid max-w-2xl gap-3">
       <h2 className="text-lg font-semibold">
-        {steps.length === 1 ? 'One step left to get ready' : `${steps.length} steps left to get ready`}
+        {left.length === 1 ? 'One step left to get ready' : `${left.length} steps left to get ready`}
       </h2>
       <ol className="divide-y divide-line border-y border-line bg-white">
-        {steps.map((step) => (
-          <li key={step.text}>
-            <Link to={step.to} className="flex min-h-14 items-center justify-between gap-4 px-4 hover:bg-brand-soft">
-              {step.text}
+        {left.slice(0, 4).map((step) => (
+          <li key={step.key}>
+            <Link
+              to={SETUP_STEPS[step.key].to ?? '/setup'}
+              className="flex min-h-14 items-center justify-between gap-4 px-4 hover:bg-brand-soft"
+            >
+              {SETUP_STEPS[step.key].title}
             </Link>
           </li>
         ))}
       </ol>
+      <Link to="/setup" className="justify-self-start font-semibold text-brand underline underline-offset-4">
+        See the whole checklist
+      </Link>
     </section>
   );
 }
