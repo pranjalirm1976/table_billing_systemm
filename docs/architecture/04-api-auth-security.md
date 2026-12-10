@@ -175,8 +175,19 @@ More food for a table is a **new order**, never an edit. The kitchen then gets a
 | GET | `/print-agent/jobs?wait=` · POST `/print-agent/jobs/{id}/result` | Print agent only (`NOT_A_PRINT_AGENT`). Holds the request up to `wait` seconds (at most 30) until a job arrives. A print agent's key opens nothing else: no PIN sign-in on it (`NOT_A_STAFF_DEVICE`) |
 | GET | `/dashboard?branch_id=` | `dashboard.view`; today live against the same weekday last week at the same time, the 30 days before from the summaries |
 | GET | `/reports/{sales,items,hours,tables,staff,payments,discounts,sources,gst,leakage,feedback}` | `reports.view`; `?branch_id=&from=&to=&format=csv`, business days, at most 366. GST goes by the date on the document instead: a bill issued at 01:30 belongs to the previous business day but to the new calendar day, month and financial year. A CSV is UTF-8 with a byte order mark, money in rupees, and cells that start like a formula are quoted |
-| * | `/platform/{restaurants,plans,subscriptions,payments,tickets,analytics}` | Platform admin, separate login with mandatory second factor |
-| POST | `/platform/access-requests` | Needs the owner's grant, 24 hours at most |
+| GET | `/subscription` | `subscription.manage`; the plan, what it includes, payments and reminders sent |
+| GET · POST | `/support/tickets` · GET `/support/tickets/{id}` · POST `…/messages` · PUT `…/status` | `reports.view` (owner and manager). A message from the restaurant reopens the ticket; one from support makes it wait on the restaurant |
+| GET · POST | `/support/access` · DELETE `/support/access/{id}` | `settings.manage`; lets support look for 1 to 24 hours, one grant at a time (`ACCESS_ALREADY_GIVEN`), audited |
+| GET | `/platform/today` | Platform admin: questions waiting, plans ending within 7 days, overdue, ended, joined this week, stuck in setup, reminders not sent |
+| GET | `/platform/restaurants?search=&filter=` · GET `/platform/restaurants/{id}` | Profile: owner, setup steps, 30 days of use, payments, tickets, access, reminders. No sales |
+| POST | `/platform/restaurants/{id}/payments` | Platform owner: a renewal paid outside the app. Runs on from the old end or today; the same reference twice is refused (`PAYMENT_RECORDED`); audited in the restaurant's history |
+| PUT | `/platform/restaurants/{id}/subscription` · `/status` | Platform owner: change plan or status, suspend, with a reason the owner sees |
+| GET | `/platform/plan-versions` · POST `/platform/plans/{key}/versions` | A price change is a new version; entitlements carry over unless changed. Restaurants keep the version they are on |
+| GET · POST · PUT | `/platform/tickets[/{id}[/messages,/status]]` | Platform admin, both levels |
+| GET | `/platform/restaurants/{id}/support-view` | Only while the owner's grant is open (`NO_SUPPORT_ACCESS`); each look is audited |
+| GET | `/platform/analytics` · `/platform/audit` | Monthly revenue, plans, sign-ups, trials that paid, use per day, money collected; everything Super Admin changed |
+
+**Plan limits** are checked by the API, and the app hides what the plan lacks. The kitchen screen (`kitchen_display`), gateway UPI (`gateway_payments`) and reports other than Sales and GST (`all_reports`) need Professional or higher: `403 PLAN_FEATURE`. When a plan has ended the paid features answer `403 PLAN_ENDED`, but billing, the reports and the data stay. Tickets still print, and a waiter can still mark dishes served.
 
 ## 4.3 Examples
 

@@ -1,24 +1,12 @@
 import '@pos/ui/styles.css';
-import type { Plan, PlatformRestaurant } from '@pos/contracts';
-import {
-  api,
-  Button,
-  Dialog,
-  Entrance,
-  Field,
-  Form,
-  formatDate,
-  formatRupees,
-  Notice,
-  RequestError,
-  Select,
-  TwoStepSetup,
-} from '@pos/ui';
+import { api, Button, Entrance, Field, Form, Notice, RequestError, TwoStepSetup } from '@pos/ui';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { StrictMode, useDeferredValue, useState } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-
-type Admin = { full_name: string; email: string; level: string };
+import { Analytics, Audit, Plans } from './business.tsx';
+import type { Admin } from './parts.tsx';
+import { Profile, Restaurants } from './restaurants.tsx';
+import { Tickets, Today } from './work.tsx';
 
 function App() {
   const queries = useQueryClient();
@@ -39,7 +27,7 @@ function App() {
     );
   if (me.data === undefined) return <p className="p-6 text-quiet">Loading</p>;
   if (!me.data) return <LogIn onDone={() => queries.invalidateQueries()} />;
-  return <Restaurants admin={me.data} />;
+  return <Shell admin={me.data} />;
 }
 
 function LogIn({ onDone }: { onDone: () => void }) {
@@ -92,187 +80,83 @@ function LogIn({ onDone }: { onDone: () => void }) {
   );
 }
 
-const STATUS: Record<string, string> = {
-  trialing: 'Trial',
-  active: 'Paid',
-  past_due: 'Overdue',
-  restricted: 'Ended',
-};
+const PAGES = {
+  today: 'Today',
+  restaurants: 'Restaurants',
+  support: 'Support',
+  plans: 'Plans',
+  analytics: 'Analytics',
+  audit: 'Audit',
+} as const;
+type Page = keyof typeof PAGES;
 
-function Restaurants({ admin }: { admin: Admin }) {
-  const queries = useQueryClient();
-  const [search, setSearch] = useState('');
-  const term = useDeferredValue(search);
-  const [open, setOpen] = useState<PlatformRestaurant | null>(null);
-  const list = useQuery({
-    queryKey: ['restaurants', term],
-    queryFn: () =>
-      api.get<{ restaurants: PlatformRestaurant[] }>(`/platform/restaurants?search=${encodeURIComponent(term)}`),
-    placeholderData: (previous) => previous,
+/** The page and the open restaurant live in the address, so Back and a shared link work. */
+function useAddress() {
+  const read = () => {
+    const [page, id] = location.hash.slice(1).split('/');
+    return { page: (page && page in PAGES ? page : 'today') as Page, id: id || null };
+  };
+  const [address, setAddress] = useState(read);
+  useEffect(() => {
+    const changed = () => setAddress(read());
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
   });
-  const restaurants = list.data?.restaurants ?? [];
+  const go = (page: Page, id?: string) => {
+    location.hash = id ? `${page}/${id}` : page;
+  };
+  return { ...address, go };
+}
 
+function Shell({ admin }: { admin: Admin }) {
+  const queries = useQueryClient();
+  const { page, id, go } = useAddress();
+  const open = (restaurantId: string) => go('restaurants', restaurantId);
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Restaurants</h1>
-        <div className="flex items-center gap-4">
-          <span className="text-quiet">{admin.full_name}</span>
-          <Button
-            look="plain"
-            onClick={async () => {
-              await api.post('/platform/logout').catch(() => {});
-              queries.clear();
-              location.reload();
-            }}
-          >
-            Log out
-          </Button>
+    <div className="min-h-dvh">
+      <header className="border-b border-line bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4">
+          <p className="py-3 font-semibold">Super Admin</p>
+          <nav aria-label="Pages" className="flex flex-wrap">
+            {(Object.entries(PAGES) as [Page, string][]).map(([key, label]) => (
+              <a
+                key={key}
+                href={`#${key}`}
+                aria-current={key === page ? 'page' : undefined}
+                className="flex min-h-12 items-center border-b-2 border-transparent px-3 font-medium text-quiet hover:text-ink aria-[current=page]:border-brand aria-[current=page]:text-ink"
+              >
+                {label}
+              </a>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-4">
+            <span className="text-quiet">
+              {admin.full_name}
+              {admin.level !== 'owner' && ', support'}
+            </span>
+            <Button
+              look="plain"
+              onClick={async () => {
+                await api.post('/platform/logout').catch(() => {});
+                queries.clear();
+                location.reload();
+              }}
+            >
+              Log out
+            </Button>
+          </div>
         </div>
       </header>
-      <input
-        type="search"
-        aria-label="Search by name"
-        placeholder="Search by name"
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        className="mb-4 min-h-12 w-full max-w-sm rounded-base border border-line bg-white px-3"
-      />
-      {list.error && <Notice tone="late">{list.error.message}</Notice>}
-      {list.data && !restaurants.length && (
-        <p className="text-quiet">{term ? 'Nothing matches.' : 'No restaurant has signed up yet.'}</p>
-      )}
-      {restaurants.length > 0 && (
-        <div className="overflow-x-auto border-y border-line bg-white">
-          <table className="w-full min-w-3xl text-left tabular-nums">
-            <thead className="border-b border-line text-sm text-quiet">
-              <tr>
-                {['Name', 'Plan', 'Status', 'Ends', 'Joined', ''].map((heading) => (
-                  <th key={heading} scope="col" className="px-4 py-2 font-medium">
-                    {heading || <span className="sr-only">Actions</span>}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {restaurants.map((r) => (
-                <tr key={r.id}>
-                  <th scope="row" className="px-4 py-2 font-semibold">
-                    {r.name}
-                  </th>
-                  <td className="px-4">{r.plan_name}</td>
-                  <td className="px-4">
-                    <RestaurantStatus restaurant={r} />
-                  </td>
-                  <td className="px-4">{r.current_period_end && formatDate(r.current_period_end)}</td>
-                  <td className="px-4">{formatDate(r.created_at)}</td>
-                  <td className="px-4 py-2 text-right">
-                    {admin.level === 'owner' && (
-                      <Button look="plain" aria-label={`Manage ${r.name}`} onClick={() => setOpen(r)}>
-                        Manage
-                      </Button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {open && (
-        <Dialog title={open.name} onClose={() => setOpen(null)}>
-          <Manage
-            restaurant={open}
-            onSaved={() => {
-              setOpen(null);
-              void queries.invalidateQueries({ queryKey: ['restaurants'] });
-            }}
-          />
-        </Dialog>
-      )}
-    </main>
-  );
-}
-
-function RestaurantStatus({ restaurant }: { restaurant: PlatformRestaurant }) {
-  if (restaurant.status !== 'active') return <strong className="text-late">Suspended</strong>;
-  const status = restaurant.subscription_status ?? '';
-  return <span className={status === 'past_due' ? 'font-semibold text-wait' : ''}>{STATUS[status] ?? 'No plan'}</span>;
-}
-
-function Manage({ restaurant, onSaved }: { restaurant: PlatformRestaurant; onSaved: () => void }) {
-  const plans = useQuery({ queryKey: ['plans'], queryFn: () => api.get<{ plans: Plan[] }>('/platform/plans') });
-  const suspended = restaurant.status === 'suspended';
-  if (!plans.data) return <p className="text-quiet">Loading</p>;
-  return (
-    <div className="grid gap-6">
-      <Form
-        submit="Save plan"
-        onSubmit={async (values) => {
-          await api.put(`/platform/restaurants/${restaurant.id}/subscription`, {
-            plan_key: values.plan_key,
-            status: values.status,
-            interval: values.interval || null,
-            current_period_end: values.end ? `${values.end}T23:59:59+05:30` : '',
-            reason: values.reason,
-          });
-          onSaved();
-        }}
-      >
-        <Select label="Plan" name="plan_key" defaultValue={restaurant.plan_key ?? ''}>
-          {plans.data.plans.map((p) => (
-            <option key={p.key} value={p.key}>
-              {p.name}, {formatRupees(p.monthly_paise)} a month or {formatRupees(p.annual_paise)} a year
-            </option>
-          ))}
-        </Select>
-        <div className="grid grid-cols-2 gap-4">
-          <Select label="Status" name="status" defaultValue={restaurant.subscription_status ?? 'active'}>
-            {Object.entries(STATUS).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </Select>
-          <Select label="Paid" name="interval" defaultValue={restaurant.interval ?? ''}>
-            <option value="">Not yet</option>
-            <option value="month">Monthly</option>
-            <option value="year">Yearly</option>
-          </Select>
-        </div>
-        <Field
-          label="Last day"
-          name="end"
-          type="date"
-          defaultValue={
-            restaurant.current_period_end
-              ? new Date(restaurant.current_period_end).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-              : ''
-          }
-        />
-        <Field label="Reason" name="reason" hint="The owner sees this in their history." autoComplete="off" />
-      </Form>
-      <div className="border-t border-line pt-4">
-        <Form
-          look={suspended ? 'primary' : 'danger'}
-          submit={suspended ? `Reactivate ${restaurant.name}` : `Suspend ${restaurant.name}`}
-          onSubmit={async ({ reason }) => {
-            await api.put(`/platform/restaurants/${restaurant.id}/status`, {
-              status: suspended ? 'active' : 'suspended',
-              reason,
-            });
-            onSaved();
-          }}
-        >
-          {!suspended && (
-            <Notice tone="late">
-              Suspending stops the restaurant at once, even during service. For unpaid bills, set the status to Ended
-              instead.
-            </Notice>
-          )}
-          <Field label="Reason" name="reason" hint="The owner sees this in their history." autoComplete="off" />
-        </Form>
-      </div>
+      <main className="mx-auto max-w-6xl px-4 py-6">
+        {!(page === 'restaurants' && id) && <h1 className="mb-6 text-2xl font-semibold">{PAGES[page]}</h1>}
+        {page === 'today' && <Today onOpen={open} />}
+        {page === 'restaurants' &&
+          (id ? <Profile id={id} admin={admin} onBack={() => go('restaurants')} /> : <Restaurants onOpen={open} />)}
+        {page === 'support' && <Tickets />}
+        {page === 'plans' && <Plans admin={admin} />}
+        {page === 'analytics' && <Analytics />}
+        {page === 'audit' && <Audit />}
+      </main>
     </div>
   );
 }

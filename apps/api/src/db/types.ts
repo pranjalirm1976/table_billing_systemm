@@ -741,6 +741,20 @@ export interface Refunds {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Reminders {
+  body: string;
+  created_at: Generated<Timestamp>;
+  error: string | null;
+  id: Generated<string>;
+  kind: string;
+  period_end: Timestamp;
+  restaurant_id: string;
+  sent_at: Timestamp | null;
+  subject: string;
+  subscription_id: string;
+  to_email: string;
+}
+
 export interface Restaurants {
   brand: Generated<Json>;
   created_at: Generated<Timestamp>;
@@ -1030,6 +1044,7 @@ export interface DB {
   printers: Printers;
   qr_codes: QrCodes;
   refunds: Refunds;
+  reminders: Reminders;
   restaurants: Restaurants;
   role_permissions: RolePermissions;
   roles: Roles;

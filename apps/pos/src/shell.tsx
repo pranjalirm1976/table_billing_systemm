@@ -52,7 +52,11 @@ export function Shell() {
     { to: '/dashboard', label: 'Today', show: can('dashboard.view') },
     { to: '/', label: 'Floor', show: can('tables.operate') },
     { to: '/orders', label: 'Orders', show: accepts, count: waiting },
-    { to: '/kitchen', label: 'Kitchen', show: can('kitchen.update') },
+    {
+      to: '/kitchen',
+      label: 'Kitchen',
+      show: can('kitchen.update') && Boolean(me.subscription.entitlements.kitchen_display),
+    },
     { to: '/menu', label: 'Menu', show: can('menu.manage') },
     { to: '/sold-out', label: 'Sold out', show: can('menu.availability') },
     { to: '/staff', label: 'Staff', show: can('staff.manage') },

@@ -1,10 +1,11 @@
 // Reports for the owner and the manager: choose what and which days, read it, or take it to a
 // spreadsheet. Every figure comes from the bills themselves; the server does the adding up.
 import { REPORTS, type Report, type ReportCell, type ReportColumn, type ReportName } from '@pos/contracts';
-import { api, apiUrl, formatRupees, formatTime } from '@pos/ui';
+import { api, apiUrl, formatRupees, formatTime, Notice } from '@pos/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { addDays, useBranchId, useBusinessDate } from './data.ts';
+import { useMe } from './session.ts';
 import { Loading, PageTitle } from './shell.tsx';
 
 const NAMES: Record<ReportName, string> = {
@@ -50,19 +51,23 @@ export function ReportsPage() {
     window.history.replaceState(null, '', `?report=${next}`);
   };
   const path = `/reports/${name}?branch_id=${branchId}&from=${range.from}&to=${range.to}`;
-  const query = useQuery({ queryKey: ['report', path], queryFn: () => api.get<Report>(path) });
+  // Sales and GST come with every plan; the others with Professional and up.
+  const open = Boolean(useMe().subscription.entitlements.all_reports) || name === 'sales' || name === 'gst';
+  const query = useQuery({ queryKey: ['report', path], queryFn: () => api.get<Report>(path), enabled: open });
 
   return (
     <>
       <PageTitle
         title="Reports"
         action={
-          <a
-            href={apiUrl(`${path}&format=csv`)}
-            className="inline-flex min-h-12 items-center rounded-base border border-line bg-white px-4 font-medium hover:bg-brand-soft"
-          >
-            Download spreadsheet
-          </a>
+          open && (
+            <a
+              href={apiUrl(`${path}&format=csv`)}
+              className="inline-flex min-h-12 items-center rounded-base border border-line bg-white px-4 font-medium hover:bg-brand-soft"
+            >
+              Download spreadsheet
+            </a>
+          )
         }
       />
       <nav aria-label="Reports" className="-mx-1 mb-4 flex flex-wrap gap-1">
@@ -79,7 +84,16 @@ export function ReportsPage() {
         ))}
       </nav>
       <Days today={today} range={range} onChange={setRange} />
-      {query.data ? <ReportView report={query.data} /> : <Loading query={query} />}
+      {!open ? (
+        <Notice tone="wait">
+          The {NAMES[name].toLowerCase()} report is part of the Professional plan. Sales and GST are in every plan. To
+          change your plan, see Settings, Plan.
+        </Notice>
+      ) : query.data ? (
+        <ReportView report={query.data} />
+      ) : (
+        <Loading query={query} />
+      )}
     </>
   );
 }

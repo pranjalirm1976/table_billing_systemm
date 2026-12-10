@@ -21,7 +21,6 @@ export function SettingsPage() {
       )}
       <OwnPin />
       {me.email && <TwoStep email={me.email} />}
-      {can('subscription.manage') && <Plan />}
     </>
   );
 }
@@ -204,11 +203,14 @@ function NewDevice({ devices }: { devices: Device[] }) {
     >
       <Field label="Name" name="name" placeholder="Counter" autoComplete="off" autoFocus />
       <Select label="Used as" name="kind">
-        {Object.entries(KINDS).map(([kind, label]) => (
-          <option key={kind} value={kind}>
-            {label}
-          </option>
-        ))}
+        {Object.entries(KINDS)
+          // The kitchen screen comes with Professional and up.
+          .filter(([kind]) => kind !== 'kds' || me.subscription.entitlements.kitchen_display)
+          .map(([kind, label]) => (
+            <option key={kind} value={kind}>
+              {label}
+            </option>
+          ))}
       </Select>
     </Form>
   );
@@ -274,28 +276,6 @@ function TwoStep({ email }: { email: string }) {
           </Form>
         </Dialog>
       )}
-    </Section>
-  );
-}
-
-function Plan() {
-  const { subscription } = useMe();
-  return (
-    <Section title="Plan">
-      <p>
-        <strong>{subscription.plan_name}</strong>,{' '}
-        {
-          {
-            trialing: `free trial until ${formatDate(subscription.current_period_end)}`,
-            active: `paid until ${formatDate(subscription.current_period_end)}`,
-            past_due: 'payment is overdue',
-            restricted: 'paid features are off until you renew',
-            cancelled: 'cancelled',
-          }[subscription.status]
-        }
-        .
-      </p>
-      <p className="text-quiet">To change your plan or pay, contact us. We update it the same day.</p>
     </Section>
   );
 }

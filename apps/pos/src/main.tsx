@@ -26,6 +26,7 @@ import { finishLeaving, MeContext } from './session.ts';
 import { SettingsPage } from './settings.tsx';
 import { KitchenSettings } from './settings-kitchen.tsx';
 import { PaymentSettings } from './settings-payments.tsx';
+import { HelpSettings, PlanSettings } from './settings-plan.tsx';
 import { QrSettings } from './settings-qr.tsx';
 import { TableSettings } from './settings-tables.tsx';
 import { TaxSettings } from './settings-tax.tsx';
@@ -72,6 +73,8 @@ const router = createRouter({
     page('/settings/kitchen', KitchenSettings),
     page('/settings/printers', PrinterSettings),
     page('/settings/payments', PaymentSettings),
+    page('/settings/plan', PlanSettings),
+    page('/settings/help', HelpSettings),
     page('/staff', StaffPage),
     page('/history', HistoryPage),
     page('/dashboard', DashboardPage),

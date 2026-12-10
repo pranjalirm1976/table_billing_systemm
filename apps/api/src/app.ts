@@ -19,6 +19,7 @@ import { orderRoutes } from './modules/orders/index.ts';
 import { platformRoutes } from './modules/platform/index.ts';
 import { printingRoutes } from './modules/printing/index.ts';
 import { reportRoutes } from './modules/reports/index.ts';
+import { supportRoutes } from './modules/support/index.ts';
 import { taxRoutes } from './modules/tax/index.ts';
 import { tenancyRoutes } from './modules/tenancy/index.ts';
 
@@ -102,6 +103,7 @@ export async function buildApp(deps: Deps, onRoute?: (route: RouteInfo) => void)
       guestRoutes(v1, deps);
       auditRoutes(v1, deps);
       reportRoutes(v1, deps);
+      supportRoutes(v1, deps);
       printingRoutes(v1, deps, eventRoutes(v1, deps));
       platformRoutes(v1, deps);
     },

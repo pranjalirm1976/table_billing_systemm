@@ -114,6 +114,16 @@ beforeAll(async () => {
     [id, b.branchId, inB.sessions],
   );
   inB.reports = 'sales';
+  inB['support/tickets'] = (
+    await ok(b.owner.post('/support/tickets', { subject: 'Secret ticket', body: 'Secret trouble' }))
+  ).ticket.id;
+  inB['support/access'] = (await ok(b.owner.get('/support/access'))).access[0].id;
+  await db.query(
+    `insert into app.reminders (restaurant_id, subscription_id, kind, period_end, to_email, subject, body)
+     select $1, id, 'expiry_7', current_period_end, 'b@example.test', 'Secret', 'Secret'
+     from app.subscriptions where restaurant_id = $1`,
+    [id],
+  );
   inB.shifts = (
     await db.query(
       `insert into app.cash_shifts (restaurant_id, branch_id, device_id, opened_by_staff_id, opening_float_paise)
@@ -304,6 +314,8 @@ describe('restaurant A against the data of B', () => {
       'POST /v1/bills/:id/payment-qr': { amount_paise: 100 },
       'POST /v1/shifts/:id/movements': { amount_paise: -100, reason: 'Taken over' },
       'POST /v1/shifts/:id/close': { counted_cash_paise: 0 },
+      'POST /v1/support/tickets/:id/messages': { body: 'Taken over' },
+      'PUT /v1/support/tickets/:id/status': { status: 'resolved' },
     };
     // A's own print agent, for the agent's endpoints.
     const agent = (await a.enrol('Agent', 'print_agent')).client;

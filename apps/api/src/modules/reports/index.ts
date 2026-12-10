@@ -5,6 +5,7 @@ import type { Deps } from '../../http/context.ts';
 import { AppError } from '../../http/errors.ts';
 import { guestRoute, staffRoute } from '../../http/routes.ts';
 import { requireBranch } from '../../http/session.ts';
+import { requireFeature } from '../tenancy/index.ts';
 import { loadDashboard } from './dashboard.ts';
 import { buildReport } from './queries.ts';
 
@@ -17,6 +18,8 @@ export function reportRoutes(app: FastifyInstance, deps: Deps) {
     query: reportQuery,
     handler: async ({ tx, auth, params, query, reply }) => {
       requireBranch(auth, query.branch_id);
+      // Every plan has the sales and the GST report: tax records are never held back.
+      if (params.name !== 'sales' && params.name !== 'gst') await requireFeature(tx, 'all_reports');
       const report = await buildReport(tx, params.name, { branchId: query.branch_id, from: query.from, to: query.to });
       if (query.format === 'json') return report;
       const name = `${report.name}-${report.from}-to-${report.to}.csv`;

@@ -232,7 +232,7 @@ WhatsApp sharing starts as a link the cashier sends from the restaurant's own Wh
 | | |
 |---|---|
 | **Features** | Dashboard, all reports, GST summary, leakage report, export, feedback; full Super Admin, plan limits, reminders, support tickets |
-| **Database** | 0012 |
+| **Database** | 0012, 0013 |
 | **Backend** | Nightly summaries that can be rebuilt, plan checks, subscription jobs |
 | **Frontend** | Dashboard, reports, Super Admin |
 | **Depends on** | Phase 6, with real pilot data |
@@ -250,8 +250,11 @@ State on 10 December 2026:
 | Feedback | Done: stars and a comment on the guest's phone once the visit has closed |
 | Nightly summaries | Done, rebuilt hourly for the last 7 closed days; also the platform's usage per day |
 | Every report equals a direct sum of bills | Done: an evening with cash, UPI, a discount, a void, a credit note, a QR order, a dish taken back after cooking started and a table that left without paying; each report adds up to the same bills. Midnight and 31 March tested by moving bills to 23:30 and 01:30 |
-| Super Admin, plan limits, reminders, support tickets | **Open:** the second part of this phase |
-| Expiry during service | **Open:** with the plan limits |
+| Plan limits | Done: the kitchen screen, gateway UPI and the reports beyond Sales and GST need Professional. Refused by the API, hidden in the app. After a plan ends, those stop; billing, reports and data stay |
+| Reminders | Done: 7, 3 and 1 days before a plan ends, once each, to every owner; skipped once renewed; shown under Settings, Plan. **Open:** no mail service is chosen, so the worker writes them to the log, and Super Admin sees the unsent ones on Today |
+| Support tickets | Done both ways, with a time-limited look the owner allows (at most 24 hours), each look in the restaurant's history |
+| Super Admin | Done: Today (who to call), restaurants with filters and a profile (owner, setup steps, use, payments, questions), recording renewals, plan versions, support, analytics, its own audit |
+| Expiry during service | Done: a plan that ends mid-evening turns off paid features only at the next business day (Phase 1 test), and an ended plan never stops billing (this phase's test) |
 | The pilot owner's totals match for 7 days | **Open.** Needs the restaurant |
 
 ### Phase 8: Hardening and launch (4 weeks)

@@ -55,6 +55,13 @@ export function KitchenPage() {
           )}
         </nav>
       </header>
+      {!me.subscription.entitlements.kitchen_display && (
+        <p className="bg-night-wait px-6 py-4 text-xl font-semibold text-night">
+          {me.subscription.status === 'restricted'
+            ? 'The kitchen screen stopped when the plan ended. Tickets still print. The owner can renew under Settings, Plan.'
+            : 'The kitchen screen is part of the Professional plan. Tickets still print.'}
+        </p>
+      )}
       {alarm.blocked && (
         // Any tap turns the sound on; this one only says so.
         <button type="button" className="bg-night-wait px-6 py-4 text-left text-xl font-semibold text-night">

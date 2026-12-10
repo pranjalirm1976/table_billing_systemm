@@ -11,7 +11,7 @@ import { newEnrolmentCode, newToken, sha256 } from '../../http/secrets.ts';
 import { PIN_SESSION_HOURS, requireBranch } from '../../http/session.ts';
 import { writeAudit } from '../audit/index.ts';
 import { emitEvent } from '../events/index.ts';
-import { loadSubscription } from '../tenancy/index.ts';
+import { loadSubscription, requireFeature } from '../tenancy/index.ts';
 import { openSession } from './sign-in.ts';
 
 const CODE_MINUTES = 10;
@@ -45,6 +45,7 @@ export function deviceRoutes(app: FastifyInstance, deps: Deps) {
     status: 201,
     handler: async ({ tx, auth, body, audit }) => {
       requireBranch(auth, body.branch_id);
+      if (body.kind === 'kds') await requireFeature(tx, 'kitchen_display');
       await requireDeviceSlot(tx);
       const code = newEnrolmentCode();
       const row = await tx

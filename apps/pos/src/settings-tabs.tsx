@@ -11,6 +11,8 @@ export function SettingsTabs() {
     { to: '/settings/kitchen', label: 'Kitchen', show: can('settings.manage') },
     { to: '/settings/printers', label: 'Printers', show: can('settings.manage') },
     { to: '/settings/payments', label: 'Payments', show: can('settings.manage') },
+    { to: '/settings/plan', label: 'Plan', show: can('subscription.manage') },
+    { to: '/settings/help', label: 'Help', show: can('reports.view') },
   ].filter((t) => t.show);
   if (tabs.length < 2) return null;
   return (

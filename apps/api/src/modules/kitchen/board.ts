@@ -50,6 +50,7 @@ export function kitchenBoardRoutes(app: FastifyInstance, deps: Deps) {
     method: 'POST',
     url: '/kitchen/tickets/:id/advance',
     access: 'kitchen.update',
+    feature: 'kitchen_display',
     params: idParams,
     body: advanceBody,
     handler: (ctx) => move(ctx, ctx.params.id, ctx.body.to, ctx.body.item_ids),
@@ -69,6 +70,7 @@ export function kitchenBoardRoutes(app: FastifyInstance, deps: Deps) {
     method: 'POST',
     url: '/kitchen/tickets/:id/undo',
     access: 'any_staff',
+    feature: 'kitchen_display',
     params: idParams,
     handler: async ({ tx, auth, params, audit, emit }): Promise<KitchenTicket> => {
       const { ticket, items } = await lockTicket(tx, auth, params.id);
@@ -101,6 +103,7 @@ export function kitchenBoardRoutes(app: FastifyInstance, deps: Deps) {
     method: 'POST',
     url: '/kitchen/tickets/:id/print',
     access: 'kitchen.update',
+    feature: 'kitchen_display',
     params: idParams,
     handler: async ({ tx, auth, params, audit, emit }) => {
       const ticket = await one(tx, params.id);
@@ -129,6 +132,7 @@ export function kitchenBoardRoutes(app: FastifyInstance, deps: Deps) {
     method: 'POST',
     url: '/kitchen/order-items/:id/cannot-make',
     access: 'kitchen.update',
+    feature: 'kitchen_display',
     params: idParams,
     body: cannotMakeBody,
     handler: async (ctx) => {

@@ -16,6 +16,7 @@ The complete schema, with every column, type, key, constraint and index, is in t
 | [0010_credit_balance](../../database/migrations/0010_credit_balance.sql) | What a bill still asks for after credit notes | 6 |
 | [0011_gateway_checks](../../database/migrations/0011_gateway_checks.sql) | Which gateway payments to ask about | 6 |
 | [0012_feedback_reporting](../../database/migrations/0012_feedback_reporting.sql) | Feedback, summary of each closed day | 7 |
+| [0013_platform_operations](../../database/migrations/0013_platform_operations.sql) | Renewal reminders, onboarding counts, support access | 7 |
 
 **These files were run, not only written.** They were applied to a real PostgreSQL 17 and checked for tenant isolation and for race conditions (§3.8). They also apply to Supabase's own PostgreSQL 17 image, run locally without superuser rights. They have not been run on a Supabase cloud project.
 
@@ -125,6 +126,8 @@ erDiagram
 - **A credit note never changes the bill.** It has its own number in the series `C1/…`, lists the dishes given back with their share of tax and discount, and is computed from the running total of earlier notes, so all notes of a bill add up to the bill exactly. Only the last note carries the rest of the round-off.
 - **Reports add up the bills themselves.** Nothing a report shows is stored twice, so it cannot drift. `daily_branch_summary` keeps one row per branch and closed business day for what looks back over many days (the dashboard's 30 days) and for the platform, which may not read bills. A day is rebuilt from scratch, never edited: the worker rebuilds the last 7 closed days every hour, and a test checks that a summary equals that day's report. Older days stay as built; the only later change to an old day is voiding an unpaid bill, which the summary then misses.
 - **Feedback is one rating per phone and visit**, given after the visit has closed.
+- **Super Admin learns what it needs through functions, not tables.** The role `app_platform` still cannot read orders, bills or customers. `app.onboarding()` gives counts and dates (dishes, tables, staff, devices, first order, first bill) and the owner's contact. `app.support_view()` shows a restaurant's recent history only while the owner's grant is open, and writes each look into that restaurant's audit log. Super Admin reads back only the audit entries it wrote itself.
+- **Reminders are rows, queued once.** `app.queue_reminders()` writes one row per owner, plan period and step (7, 3 and 1 days before the end); a unique key makes running it again harmless. A plan renewed in the meantime is skipped when sending. A row without `sent_at` has not left: it shows on Super Admin's Today.
 - **Each gateway payment is recorded once.** `provider_payment_id` is unique per account. Money that arrives late, twice or for the wrong amount is kept as a payment with `is_excess`, never lost and never counted towards the bill.
 - **Roles belong to a restaurant** but are copied from five defaults, so one restaurant can later adjust its cashier role without affecting others.
 

@@ -154,7 +154,7 @@ function Labelled({
   );
 }
 
-type Wrapped<T extends 'input' | 'select'> = Omit<ComponentProps<T>, 'name'> & {
+type Wrapped<T extends 'input' | 'select' | 'textarea'> = Omit<ComponentProps<T>, 'name'> & {
   label: string;
   hint?: string;
   name: string;
@@ -163,6 +163,12 @@ type Wrapped<T extends 'input' | 'select'> = Omit<ComponentProps<T>, 'name'> & {
 export const Field = ({ label, hint, name, ...props }: Wrapped<'input'>) => (
   <Labelled label={label} hint={hint} name={name}>
     {(control) => <input {...control} {...props} />}
+  </Labelled>
+);
+
+export const TextArea = ({ label, hint, name, ...props }: Wrapped<'textarea'>) => (
+  <Labelled label={label} hint={hint} name={name}>
+    {({ className, ...control }) => <textarea {...control} rows={4} className={`${className} py-2`} {...props} />}
   </Labelled>
 );
 
