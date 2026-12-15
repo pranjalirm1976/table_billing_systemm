@@ -6,7 +6,9 @@ services:
     name: restaurant-pos-api
     runtime: docker
     region: singapore
-    plan: starter
+    # free: sleeps after 15 idle minutes, so RUN_JOBS=1 runs the hourly jobs here too.
+    # On a paid plan, set RUN_JOBS=0 and use the worker below.
+    plan: free
     dockerfilePath: apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /health
@@ -18,6 +20,8 @@ services:
       # Vercel's proxy, then Render's own.
       - key: TRUSTED_PROXIES
         value: 2
+      - key: RUN_JOBS
+        value: 1
   - type: worker
     name: restaurant-pos-worker
     runtime: docker

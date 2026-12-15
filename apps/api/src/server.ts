@@ -1,6 +1,7 @@
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { connect } from './db/index.ts';
+import { startHourlyJobs } from './jobs/hourly.ts';
 import { checkGatewayPayments, fakeGateway } from './modules/billing/index.ts';
 import { supabaseAuth } from './modules/identity/index.ts';
 import { s3Images } from './modules/menu/index.ts';
@@ -24,12 +25,17 @@ const checks = setInterval(() => {
   checkGatewayPayments(deps).catch((error) => app.log.error(error));
 }, 30_000);
 
+// On a single small server (such as a free plan) the API also runs the worker's hourly jobs.
+const workerUrl = process.env.WORKER_DATABASE_URL;
+const jobs = process.env.RUN_JOBS === '1' && workerUrl ? startHourlyJobs(workerUrl) : null;
+
 let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
     clearInterval(checks);
+    await jobs?.stop();
     await app.close(); // finishes running requests and ends event streams
     await Promise.all([deps.db.destroy(), deps.platformDb.destroy()]);
     process.exit(0);
