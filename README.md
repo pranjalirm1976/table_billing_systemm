@@ -1,6 +1,54 @@
 # Restaurant POS and QR ordering
 
-Multi-tenant POS for restaurants in India. The design is in [docs/architecture](docs/architecture/README.md). Built so far: Phase 1 (accounts, staff, devices, Super Admin), Phase 2 (tables, menu, taxes), Phase 3 (guests order by QR code), Phase 4 (waiters, moving and joining tables), Phase 5 (kitchen screen and printing), Phase 6 (bills, GST, payments, cash drawer), Phase 7 (reports, plans, support, Super Admin) and Phase 8 (setup checklist, help, sample data, data export, accessibility, restore drill), apart from what [07 §7.3](docs/architecture/07-delivery-plan.md) lists as open.
+A multi-tenant point-of-sale system for restaurants in India. Guests order from their table by scanning a QR code, waiters and the till manage tables, the kitchen cooks from a screen or printed slips, and the cashier bills with GST and takes cash, card or UPI. One deployment serves many restaurants, each kept apart from the others in the database.
+
+Built by [Pranjali More](https://github.com/pranjalirm1976) as a full-stack portfolio project. Phases 1 to 8 of the [delivery plan](docs/architecture/07-delivery-plan.md) are built and tested; what is still open is listed in [07 §7.3](docs/architecture/07-delivery-plan.md).
+
+## What it does
+
+| App | For | What it covers |
+|---|---|---|
+| Restaurant app (`apps/pos`) | Owner, manager, waiter, cashier, kitchen | Tables and floor plan, menu with taxes and spreadsheet import, orders, moving and joining tables, kitchen screen with sound, bills, GST, payments, cash drawer, refunds of dishes, reports, staff, devices, printers, setup checklist and help |
+| Guest menu (`apps/guest`) | Diners | Opens from a table's QR code; browse the menu and send an order to the restaurant. Kept small with Preact |
+| Super Admin (`apps/admin`) | The platform owner | Restaurants, plans and trials, support, with two-step login |
+| Print agent (`apps/print-agent`) | A computer near the printers | Collects print jobs from the API and prints kitchen slips over ESC/POS on port 9100 |
+| API and worker (`apps/api`) | All of the above | Fastify API with modules for identity, tenancy, menu, tax, orders, kitchen, billing, printing, reports and support; a worker ends trials, builds daily summaries and sends renewal reminders |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Guest["Guest menu<br/>(Preact)"] --> API
+  POS["Restaurant app<br/>(React)"] --> API
+  Admin["Super Admin<br/>(React)"] --> API
+  Agent["Print agent<br/>(Node.js)"] --> API
+  Agent --> Printer["Thermal printers<br/>ESC/POS :9100"]
+  API["API and worker<br/>Fastify + Kysely"] --> DB[("PostgreSQL<br/>Row Level Security")]
+  API --> Auth["Login service<br/>(Supabase Auth)"]
+  API --> Storage["Photo storage"]
+  API --> Gateway["UPI payment gateway"]
+```
+
+The full design, with database diagrams, API, security, real-time events and offline sync, is in [docs/architecture](docs/architecture/README.md).
+
+## Tech stack
+
+| Area | Tools |
+|---|---|
+| Language | TypeScript throughout, in one npm workspace monorepo |
+| Frontend | React, TanStack Router and Query, Preact for the guest menu, Vite |
+| Backend | Node.js, Fastify, Kysely, Zod, Argon2 password hashing, rate limiting |
+| Data | PostgreSQL with Row Level Security, SQL migrations, Supabase for login and storage |
+| Testing | Vitest, Playwright end-to-end tests, a load test, a randomised test and a backup-restore drill |
+| Delivery | GitHub Actions CI, Docker image for the API, deploy guides for Render, Vercel and Supabase |
+
+## Engineering highlights
+
+- **Restaurants kept apart:** every table holding restaurant data has Row Level Security and keys that include `restaurant_id`, and a test fails if one does not.
+- **Money done carefully:** bill and GST calculation lives in a shared package, with 200 worked bills explained for an accountant in [docs/billing](docs/billing/README.md).
+- **Built for bad connections:** the end-to-end tests include a till taking an order without a connection and a printer that is unplugged mid-shift.
+- **Tested hard:** a randomised test runs waiters, tills, phones and a test payment gateway against each other across 1,000 seeds and checks that every screen matches the database and no bill is paid beyond its total.
+- **CI on every push:** lint, type checks, build, database type check against migrations, API tests, Playwright tests and a Docker build.
 
 ## Run it on your computer
 
